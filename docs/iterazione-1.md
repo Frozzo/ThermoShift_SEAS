@@ -26,7 +26,7 @@ Il *Planner* predittivo con utility function **non** fa parte di questa iterazio
 
 | Step | Contenuto | Stato |
 | :--- | :--- | :--- |
-| 1.0 | Scheletro del repository + broker MQTT | 🟡 file pronti, test con Docker da eseguire |
+| 1.0 | Scheletro del repository + broker MQTT | ✅ completato e verificato |
 | 1.1 | Libreria condivisa `thermoshift_core` | ⏳ da fare |
 | 1.2 | `sim-datacenter`: Plant e Slave | ⏳ da fare |
 | 1.3 | Knowledge: Telegraf → InfluxDB → Grafana | ⏳ da fare |
@@ -87,7 +87,7 @@ Per ogni componente sono indicati: **ruolo MAPE-K**, **che cosa fa**, **che cosa
 | :--- | :--- |
 | **Ruolo MAPE-K** | Canale di comunicazione (touchpoint) tra Managed System e Autonomic Manager |
 | **Tecnologia** | Immagine ufficiale `eclipse-mosquitto:2.0.20` |
-| **Stato** | 🟡 Step 1.0 (configurato, verifica in attesa di Docker) |
+| **Stato** | ✅ Step 1.0 (verificato: container `healthy`, round-trip pub/sub su `thermoshift/test` riuscito) |
 
 **Che cosa fa.** Riceve i messaggi pubblicati dai componenti e li consegna a chi è iscritto al topic corrispondente (*publish/subscribe*). Disaccoppia completamente mittenti e destinatari: uno Slave non sa chi leggerà la sua telemetria, il Master non sa quale processo eseguirà un comando. Grazie a questo disaccoppiamento ogni componente si può fermare, sostituire o riavviare senza toccare gli altri.
 
@@ -394,4 +394,4 @@ docker compose --profile test run --rm tests pytest tests/integration/test_itera
 
 | Step | Data | Note |
 | :--- | :--- | :--- |
-| 1.0 | 2026-12-15 | Scheletro del repository, `docker-compose.yml` con `mosquitto`, configurazione broker, `.env.example`, `.gitignore`, `.gitattributes`. Spec aggiornata con P1, P2, P9 (limite di mandata su CRAC e ventola, interblocco igrostatico, grandezze derivate). |
+| 1.0 | 2026-12-15 | Scheletro del repository, `docker-compose.yml` con `mosquitto`, configurazione broker, `.env.example`, `.gitignore`, `.gitattributes`. Spec aggiornata con P1, P2, P9 (limite di mandata su CRAC e ventola, interblocco igrostatico, grandezze derivate). **Verifica:** Docker 29.10.1 + Compose v5.8.1; `mosquitto` *healthy* in ~10 s; messaggio `thermoshift/test hello` ricevuto dal subscriber. |

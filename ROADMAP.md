@@ -130,7 +130,7 @@ ThermoShift_SEAS/
 **Obiettivo:** avere un loop MAPE-K completo, anche se semplice, che mantiene il Data Center simulato in sicurezza. Questa iterazione contiene le parti più critiche: modello fisico, contratti MQTT, pipeline della Knowledge, baseline reattiva (che resta come termine di confronto per la Sezione 7), diagnostica guasti e fallback di emergenza.
 
 ### Step 1.0 — Ambiente di sviluppo e scheletro del repository
-- [ ] **Cosa implementa**
+- [x] **Cosa implementa**
   - Prerequisiti: Docker Desktop (backend WSL2) installato e **avviato**, con `docker`/`docker compose` disponibili nel PATH (dopo l'installazione va riavviato VS Code). Python locale (3.15 sulla macchina di sviluppo) è opzionale e serve solo all'IDE; i container usano l'immagine `python:3.12-slim`, quindi il codice deve restare compatibile con 3.12.
   - Struttura delle cartelle (vuote, con `.gitkeep`), `.gitignore` (Python, `.env`, dati dei volumi), `.env.example`, `README.md` con istruzioni di avvio.
   - `docker-compose.yml` con il solo servizio `mosquitto` e la sua `mosquitto.conf` (listener 1883, `allow_anonymous true` solo per sviluppo, persistence off).
