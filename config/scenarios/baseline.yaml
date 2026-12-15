@@ -1,0 +1,43 @@
+# Scenario Nominale (Baseline) — Spec §6.2
+# Carico stazionario, lieve variabilità diurna di T_ext e RH_ext nella fascia mite.
+# Serve a verificare l'uso prioritario del free cooling e il mantenimento della banda morta.
+#
+# Formato di un segnale (tutti i campi tranne "mean" sono opzionali):
+#   mean        valore medio
+#   amplitude   ampiezza del ciclo giornaliero (cos, massimo all'ora peak_hour)
+#   peak_hour   ora del giorno del massimo [0-24)
+#   period_s    periodo del ciclo [s] (default 86400 = 1 giorno)
+#   drift_std   deriva lenta e casuale (periodi 20 min - 2 h), deviazione standard
+#   noise_std   rumore bianco a ogni passo, deviazione standard
+#   steps       variazioni a gradino: [{at_s, delta, ramp_s}]
+#   min_value / max_value   limiti (in aggiunta a quelli fisici)
+# Il tempo è quello SIMULATO (sim_time, Spec §6.2): at_s = secondi dall'inizio del run.
+
+name: baseline
+description: >
+  Nominale: traffico stazionario ~70 job/s, clima mite con ciclo giornaliero
+  (T_ext 11-21 °C, massimo alle 15; RH_ext 43-67 %, massimo all'alba). Nessun guasto.
+seed: 42
+start_hour: 8.0          # il run inizia alle 8 del mattino (ora simulata)
+
+weather:
+  t_ext:
+    mean: 16.0
+    amplitude: 5.0
+    peak_hour: 15.0
+    drift_std: 0.6
+    noise_std: 0.1
+  rh_ext:
+    mean: 55.0
+    amplitude: 12.0
+    peak_hour: 4.0       # l'umidità relativa è massima quando fa più freddo
+    drift_std: 2.0
+    noise_std: 0.3
+
+traffic:
+  lambda_in:
+    mean: 70.0
+    drift_std: 4.0
+    noise_std: 1.5
+
+events: []

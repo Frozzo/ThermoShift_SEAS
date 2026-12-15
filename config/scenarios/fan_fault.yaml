@@ -1,0 +1,41 @@
+# Scenario Guasto Ventola (Hardware Fault) — Spec §6.2
+# Clima e traffico come baseline; dopo 10 minuti simulati la ventola del rack 2
+# (alta densità, minima inerzia termica) si blocca in modalità SILENT: RPM a 0 ma
+# flag fan_ok ancora a 1 → solo la diagnostica di coerenza di Analyze può accorgersene (P8).
+# Dopo 1 ora simulata la ventola viene riparata.
+
+name: fan_fault
+description: >
+  Guasto silenzioso della ventola del rack 2 a t = 600 s, riparazione a t = 3600 s.
+  Clima e traffico nominali (come baseline).
+seed: 42
+start_hour: 8.0
+
+weather:
+  t_ext:
+    mean: 16.0
+    amplitude: 5.0
+    peak_hour: 15.0
+    drift_std: 0.6
+    noise_std: 0.1
+  rh_ext:
+    mean: 55.0
+    amplitude: 12.0
+    peak_hour: 4.0
+    drift_std: 2.0
+    noise_std: 0.3
+
+traffic:
+  lambda_in:
+    mean: 70.0
+    drift_std: 4.0
+    noise_std: 1.5
+
+events:
+  - type: fan_fault
+    at_s: 600
+    rack_id: 2
+    mode: silent         # "silent" | "reported"
+  - type: fan_repair
+    at_s: 3600
+    rack_id: 2
