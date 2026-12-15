@@ -17,6 +17,31 @@ safety:
   rh_critical_high: 80.0
 
 # --------------------------------------------------------------------------- #
+# Analyze: caratteristiche indotte (Spec §4.2) — step 1.6
+# --------------------------------------------------------------------------- #
+analyze:
+  # velocità di riscaldamento dT_in/dt: regressione lineare sulla finestra mobile
+  trend_window_s: 60.0      # SIMULATI: ampiezza della finestra (12 campioni a dt = 5 s)
+  min_trend_samples: 4      # sotto: trend non stimabile
+  min_slope: 0.001          # °C/s: pendenze inferiori = nessun riscaldamento (DH = infinito)
+  min_r2: 0.5               # qualità minima della regressione per fidarsi del trend
+
+  # disaster horizon termico DH = (t_critical - T_in) / (dT/dt)   [s simulati]
+  dh_warning_s: 900.0       # sintomo THERMAL_RISE sotto questo orizzonte
+  dh_critical_s: 180.0      # allarme critico sotto questo orizzonte
+  t_alert: 33.0             # allarme critico se T_in >= t_alert (2 °C prima della soglia)
+
+  # diagnostica di coerenza delle ventole (rileva anche i guasti "silent", P8)
+  fan:
+    min_v_fan: 0.1          # sotto: ventola comandata quasi ferma, RPM non informativi
+    rpm_ratio_min: 0.5      # RPM misurati < 50 % di quelli attesi = campione incoerente
+    detect_samples: 3       # campioni recenti esaminati (evidenza RPM = frazione incoerente)
+    thermal_slope: 0.01     # °C/s: riscaldamento che, a ventola comandata, è evidenza di guasto
+    w_rpm: 0.7              # peso dell'evidenza RPM
+    w_thermal: 0.3          # peso dell'evidenza termica (da sola NON basta a segnalare un guasto)
+    suspect_confidence: 0.6 # confidenza oltre la quale la ventola è considerata guasta
+
+# --------------------------------------------------------------------------- #
 # Baseline reattiva a soglie fisse (Spec §7: termine di confronto del Planner)
 # --------------------------------------------------------------------------- #
 reactive:
@@ -34,6 +59,9 @@ reactive:
     - {below: 26.0, v_fan: 0.6}
     - {below: 29.0, v_fan: 0.8}
     - {below: .inf, v_fan: 1.0}
+  # con una ventola guasta/sospetta, le ventole dei rack SANI non scendono sotto questo valore
+  # (ricevono il carico tolto al rack guasto)
+  fan_boost_on_suspect: 0.8
 
   # serrande: apertura proporzionale al salto termico ΔT = min(T_in) - T_ext
   free_cooling:
@@ -71,3 +99,7 @@ reactive:
   # peso 0 ai rack con ventola guasta segnalata (fan_ok = 0)
   routing:
     min_change: 0.05      # variazione minima per inviare nuovi pesi (anti-oscillazione)
+    # Conciliazione Hard Goal 1 / Hard Goal 2 (Spec §4.1): i rack con ventola guasta sono esclusi
+    # solo nei limiti della capacità residua. I rack sani si riempiono fino a questa utilizzazione;
+    # l'eventuale eccesso di traffico va ai rack guasti invece di essere scartato.
+    max_healthy_utilization: 0.9

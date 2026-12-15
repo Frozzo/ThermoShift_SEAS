@@ -44,7 +44,13 @@ class ReactiveThresholdStrategy(ControlStrategy):
         why: list[str] = []
         crac = pick_band(self.cfg.crac_bands, snapshot.max_t_in)
         why.append(f"CRAC p_comp={crac['p_comp']:.2f} v_crac={crac['v_crac']:.2f} (max T_in={snapshot.max_t_in:.1f})")
-        v_fan = tuple(pick_band(self.cfg.fan_bands, r.t_in)["v_fan"] for r in snapshot.racks)
+        v_fan = [pick_band(self.cfg.fan_bands, r.t_in)["v_fan"] for r in snapshot.racks]
+        failed = set(analysis.suspect_fans) | {r.rack_id for r in snapshot.racks if r.fan_ok == 0}
+        if failed:  # healthy racks absorb the load of the failed one: raise their fans
+            boost = self.cfg.fan_boost_on_suspect
+            v_fan = [v if r.rack_id in failed else max(v, boost) for v, r in zip(v_fan, snapshot.racks)]
+            why.append(f"fan boost >= {boost:.1f} on healthy racks")
+        v_fan = tuple(v_fan)
         a_fc = self._dampers(snapshot, why)
         u_hum, u_dehum = self._humidity(snapshot, why)
         weights = self._routing(snapshot, analysis, why)
@@ -115,14 +121,43 @@ class ReactiveThresholdStrategy(ControlStrategy):
         if sum(raw) == 0:  # no healthy rack at all: keep serving (Hard Goal 2)
             raw = [1.0, 1.0, 1.0]
         total = sum(raw)
-        weights = [round(w / total, 3) for w in raw]
-        # rounding residual goes to the largest weight (never makes an excluded rack's weight ≠ 0)
+        shares = [w / total for w in raw]
+
+        # Hard Goal 1 vs Hard Goal 2 (Spec §4.1): racks with a failed fan are excluded only as far
+        # as the healthy racks can absorb the traffic; the excess spills onto the excluded racks
+        # (in proportion to their capacity) instead of being dropped.
+        spill = self._spill_share(s, excluded)
+        if spill > 0:
+            # healthy racks are saturated: each one takes exactly max_util × its own capacity
+            # (a margin-weighted split could push a single rack beyond its capacity)
+            lam, util = s.workload.lambda_in, self.cfg.max_healthy_utilization
+            ex_cap = sum(mu for r, mu in zip(s.racks, self.capacity) if r.rack_id in excluded)
+            shares = [
+                spill * mu / ex_cap if r.rack_id in excluded else util * mu / lam
+                for r, mu in zip(s.racks, self.capacity)
+            ]
+            why.append(f"routing spills {100 * spill:.0f}% to racks {sorted(excluded)} "
+                       f"(healthy capacity insufficient for λ={s.workload.lambda_in:.0f} job/s)")
+        elif excluded:
+            why.append(f"routing excludes racks {sorted(excluded)} (fan failure)")
+
+        weights = [round(w, 3) for w in shares]
+        # rounding residual goes to the largest weight (never makes a zero weight non-zero)
         biggest = max(range(len(weights)), key=lambda i: weights[i])
         weights[biggest] = round(weights[biggest] + 1.0 - sum(weights), 3)
 
         current = s.workload.weights
         if max(abs(w - c) for w, c in zip(weights, current)) < self.cfg.routing_min_change:
             weights = list(current)  # anti-oscillation: ignore small changes
-        if excluded:
-            why.append(f"routing excludes racks {sorted(excluded)} (fan failure)")
         return tuple(weights)  # type: ignore[return-value]
+
+    def _spill_share(self, s: KnowledgeSnapshot, excluded: set[int]) -> float:
+        """Share of the traffic the healthy racks cannot take at max_healthy_utilization."""
+        if not excluded or len(excluded) == len(s.racks):
+            return 0.0
+        lam = s.workload.lambda_in
+        if lam <= 0:
+            return 0.0
+        healthy_cap = self.cfg.max_healthy_utilization * sum(
+            mu for r, mu in zip(s.racks, self.capacity) if r.rack_id not in excluded)
+        return max(0.0, min(1.0, (lam - healthy_cap) / lam))

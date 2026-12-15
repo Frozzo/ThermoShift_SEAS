@@ -18,7 +18,7 @@ from typing import Callable, Protocol
 from thermoshift_core import topics
 from thermoshift_core.messaging import encode
 
-from master_ap.analyze import AnalysisResult, Analyzer
+from master_ap.analyze import AnalysisResult, Analyzer, analysis_messages
 from master_ap.config import ControllerConfig
 from master_ap.execute import CommandDispatcher
 from master_ap.knowledge import KnowledgeSnapshot, KnowledgeUnavailable
@@ -82,12 +82,24 @@ class MapeLoop:
     def _decide(self, snap: KnowledgeSnapshot) -> Decision:
         t0 = time.perf_counter()
         analysis: AnalysisResult = self.analyzer.analyze(snap)
+        analysis_ms = (time.perf_counter() - t0) * 1000.0
+        # Analyze -> Plan / Knowledge: metrics, symptoms, alerts (Spec §2.2)
+        for topic, payload in analysis_messages(analysis, self.run_id, snap.sim_time):
+            self.publish(topic, encode(payload))
+        for s in analysis.symptoms:
+            log.warning("SYMPTOM %s: %s", s.type, s.message)
+        for a in analysis.alerts:
+            log.warning("ALERT %s [%s]: %s", a.kind, a.level, a.message)
+
         decision = self.strategy.decide(snap, analysis)
         decision_ms = (time.perf_counter() - t0) * 1000.0
 
         force = self.cycle % self.timing.resync_every == 0  # first cycle and periodic resync
         sent = self.dispatcher.dispatch(decision.control, snap.sim_time, force=force)
-        self.publish(topics.ADAPTATION_PLAN, encode(self._adaptation_record(snap, decision, decision_ms, len(sent))))
+        record = self._adaptation_record(snap, decision, decision_ms, len(sent))
+        record.update(analysis_ms=round(analysis_ms, 3), n_alerts=len(analysis.alerts),
+                      suspect_fans=len(analysis.suspect_fans))
+        self.publish(topics.ADAPTATION_PLAN, encode(record))
 
         log.info("cycle %d t=%.0fs [%s%s] %s", self.cycle, snap.sim_time, decision.strategy,
                  " EMERGENCY" if decision.emergency else "", " | ".join(decision.rationale))

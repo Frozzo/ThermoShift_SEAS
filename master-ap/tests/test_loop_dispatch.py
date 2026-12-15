@@ -49,7 +49,7 @@ class FakeReader:
 
 
 def make_loop(controller, params, reader, bus):
-    return MapeLoop(reader, Analyzer(), build_strategy("reactive", controller, params),
+    return MapeLoop(reader, Analyzer(controller, params), build_strategy("reactive", controller, params),
                     CommandDispatcher(bus, "r"), bus, controller, "r")
 
 
@@ -175,3 +175,15 @@ def test_controller_config_rejects_inconsistent_hysteresis():
     bad["reactive"]["crac_bands"][-1]["below"] = 40.0  # last band must be .inf
     with pytest.raises(ValueError, match="crac_bands"):
         ControllerConfig.from_dict(bad)
+
+
+def test_analysis_results_are_published(controller, params, snap):
+    bus = Bus()
+    make_loop(controller, params, FakeReader([snap(t_in=(24.0, 33.5, 24.0), fan_ok=(1, 0, 1))]), bus).run_once()
+    [metrics] = bus.on(topics.ANALYSIS_METRICS)
+    assert metrics["fan_suspect_2"] == 1 and metrics["critical"] == 1
+    assert [s["type"] for s in bus.on(topics.EVENTS_SYMPTOMS)] == ["FAN_FAILURE_REPORTED"]
+    assert [a["kind"] for a in bus.on(topics.ALERTS_SAFETY)] == ["T_IN_HIGH"]
+    [plan] = bus.on(topics.ADAPTATION_PLAN)
+    assert plan["suspect_fans"] == 1 and plan["n_alerts"] == 1
+    assert plan["w_2"] == pytest.approx(0.1, abs=0.002)  # λ=70 > 0.9×70 healthy capacity: 10 % spill

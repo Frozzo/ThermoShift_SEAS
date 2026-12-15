@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from master_ap.analyze import AnalysisResult, Analyzer
+from master_ap.analyze import AnalysisResult
 from master_ap.plan import build_strategy
 from master_ap.plan.reactive import ReactiveThresholdStrategy
 
@@ -15,7 +15,7 @@ def strategy(controller, params) -> ReactiveThresholdStrategy:
 
 
 def decide(strategy, s, analysis=None):
-    return strategy.decide(s, analysis or Analyzer().analyze(s)).control
+    return strategy.decide(s, analysis or AnalysisResult()).control
 
 
 # --- CRAC and fans ----------------------------------------------------------
@@ -142,7 +142,7 @@ def test_hotter_rack_gets_less_load(strategy, snap):
 
 
 def test_reported_fan_failure_excludes_rack(strategy, snap):
-    u = decide(strategy, snap(fan_ok=(1, 0, 1), weights=(0.0, 0.0, 0.0)))
+    u = decide(strategy, snap(fan_ok=(1, 0, 1), weights=(0.0, 0.0, 0.0), lambda_in=50.0))
     assert u.weights[1] == 0.0 and sum(u.weights) == pytest.approx(1.0)
 
 
@@ -172,3 +172,36 @@ def test_rationale_is_explained(strategy, snap):
 def test_unknown_strategy_rejected(controller, params):
     with pytest.raises(ValueError):
         build_strategy("magic", controller, params)
+
+
+def test_healthy_fans_boosted_when_a_fan_is_suspect(strategy, snap):
+    s = snap(t_in=(22.0, 22.0, 22.0), weights=(0.0, 0.0, 0.0), lambda_in=50.0)
+    u = decide(strategy, s, AnalysisResult(suspect_fans=frozenset({2})))
+    assert u.v_fan[0] == 0.8 and u.v_fan[2] == 0.8      # healthy racks: boosted from 0.4
+    assert u.v_fan[1] == 0.4                             # failed rack: unchanged (no effect anyway)
+    assert u.weights[1] == 0.0
+
+
+# --- Hard Goal 1 vs Hard Goal 2: capacity-aware exclusion ----------------------
+def test_failed_rack_excluded_when_healthy_racks_can_absorb(strategy, snap):
+    # healthy capacity = 0.9 × (40 + 30) = 63 job/s >= λ = 60
+    u = decide(strategy, snap(fan_ok=(1, 0, 1), weights=(0.0, 0.0, 0.0), lambda_in=60.0))
+    assert u.weights[1] == 0.0
+
+
+def test_excess_traffic_spills_onto_failed_rack_instead_of_being_dropped(strategy, snap, params):
+    lam = 70.0
+    u = decide(strategy, snap(fan_ok=(1, 0, 1), weights=(0.0, 0.0, 0.0), lambda_in=lam))
+    assert u.weights[1] == pytest.approx((lam - 63.0) / lam, abs=0.002)        # 10 %
+    # healthy racks filled exactly to 90 % of THEIR capacity (never beyond it)
+    assert u.weights[0] * lam == pytest.approx(0.9 * params.mu[0], abs=0.15)
+    assert u.weights[2] * lam == pytest.approx(0.9 * params.mu[2], abs=0.15)
+    assert sum(u.weights) == pytest.approx(1.0)
+
+
+def test_spill_shared_by_capacity_among_failed_racks(strategy, snap, params):
+    # racks 2 and 3 failed: healthy = rack 1 only (0.9 × 40 = 36 job/s), λ = 80
+    u = decide(strategy, snap(fan_ok=(1, 0, 0), weights=(0.0, 0.0, 0.0), lambda_in=80.0))
+    spill = (80.0 - 36.0) / 80.0
+    assert u.weights[0] == pytest.approx(1 - spill, abs=0.002)
+    assert u.weights[1] / u.weights[2] == pytest.approx(params.mu[1] / params.mu[2], rel=0.02)

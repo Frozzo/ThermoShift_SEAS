@@ -109,6 +109,31 @@ class ReactiveConfig:
     free_cooling: FreeCoolingRule
     humidity: HumidityRule
     routing_min_change: float
+    fan_boost_on_suspect: float = 0.8
+    max_healthy_utilization: float = 0.9
+
+
+@dataclass(frozen=True)
+class FanDiagnosticsConfig:
+    min_v_fan: float
+    rpm_ratio_min: float
+    detect_samples: int
+    thermal_slope: float
+    w_rpm: float
+    w_thermal: float
+    suspect_confidence: float
+
+
+@dataclass(frozen=True)
+class AnalyzeConfig:
+    trend_window_s: float
+    min_trend_samples: int
+    min_slope: float
+    min_r2: float
+    dh_warning_s: float
+    dh_critical_s: float
+    t_alert: float
+    fan: FanDiagnosticsConfig
 
 
 @dataclass(frozen=True)
@@ -116,11 +141,31 @@ class ControllerConfig:
     timing: ControlTiming
     safety: SafetyLimits
     reactive: ReactiveConfig
+    analyze: AnalyzeConfig
 
     @classmethod
     def from_dict(cls, cfg: Mapping[str, Any]) -> ControllerConfig:
         try:
-            c, s, r = cfg["control"], cfg["safety"], cfg["reactive"]
+            c, s, r, a = cfg["control"], cfg["safety"], cfg["reactive"], cfg["analyze"]
+            fan = a["fan"]
+            analyze = AnalyzeConfig(
+                trend_window_s=float(a["trend_window_s"]),
+                min_trend_samples=int(a["min_trend_samples"]),
+                min_slope=float(a["min_slope"]),
+                min_r2=float(a["min_r2"]),
+                dh_warning_s=float(a["dh_warning_s"]),
+                dh_critical_s=float(a["dh_critical_s"]),
+                t_alert=float(a["t_alert"]),
+                fan=FanDiagnosticsConfig(
+                    min_v_fan=float(fan["min_v_fan"]),
+                    rpm_ratio_min=float(fan["rpm_ratio_min"]),
+                    detect_samples=int(fan["detect_samples"]),
+                    thermal_slope=float(fan["thermal_slope"]),
+                    w_rpm=float(fan["w_rpm"]),
+                    w_thermal=float(fan["w_thermal"]),
+                    suspect_confidence=float(fan["suspect_confidence"]),
+                ),
+            )
             timing = ControlTiming(
                 period_s=float(c["period_s"]),
                 poll_interval_s=float(c["poll_interval_s"]),
@@ -135,15 +180,33 @@ class ControllerConfig:
                 free_cooling=FreeCoolingRule(**{k: float(v) for k, v in r["free_cooling"].items()}),
                 humidity=HumidityRule(**{k: float(v) for k, v in r["humidity"].items()}),
                 routing_min_change=float(r["routing"]["min_change"]),
+                fan_boost_on_suspect=float(r.get("fan_boost_on_suspect", 0.8)),
+                max_healthy_utilization=float(r["routing"].get("max_healthy_utilization", 0.9)),
             )
         except (KeyError, TypeError) as exc:
             raise ValueError(f"invalid controller configuration: {exc!r}") from exc
-        config = cls(timing=timing, safety=safety, reactive=reactive)
+        config = cls(timing=timing, safety=safety, reactive=reactive, analyze=analyze)
         config._validate()
         return config
 
     def _validate(self) -> None:
         t, h, fc = self.timing, self.reactive.humidity, self.reactive.free_cooling
+        a, fan = self.analyze, self.analyze.fan
+        if a.min_trend_samples < 2 or a.trend_window_s <= 0 or a.min_slope <= 0 or not 0 <= a.min_r2 <= 1:
+            raise ValueError("analyze: invalid trend parameters")
+        if not 0 < a.dh_critical_s < a.dh_warning_s:
+            raise ValueError("analyze: 0 < dh_critical_s < dh_warning_s required")
+        if not a.t_alert < self.safety.t_critical:
+            raise ValueError("analyze: t_alert must be below safety.t_critical")
+        if abs(fan.w_rpm + fan.w_thermal - 1) > 1e-9 or fan.w_thermal >= fan.suspect_confidence:
+            raise ValueError("analyze.fan: w_rpm + w_thermal must be 1 and thermal evidence alone "
+                             "must not reach suspect_confidence (w_thermal < suspect_confidence)")
+        if fan.detect_samples < 1 or not 0 < fan.rpm_ratio_min < 1:
+            raise ValueError("analyze.fan: detect_samples >= 1 and 0 < rpm_ratio_min < 1 required")
+        if not 0 <= self.reactive.fan_boost_on_suspect <= 1:
+            raise ValueError("reactive.fan_boost_on_suspect must be in [0, 1]")
+        if not 0 < self.reactive.max_healthy_utilization <= 1:
+            raise ValueError("reactive.routing.max_healthy_utilization must be in (0, 1]")
         if min(t.period_s, t.poll_interval_s, t.stale_after_s, t.history_window_s) <= 0 or t.resync_every < 1:
             raise ValueError("control timings must be > 0")
         if not self.safety.rh_critical_low < h.hum_on_below < h.hum_off_above <= h.dehum_off_below \

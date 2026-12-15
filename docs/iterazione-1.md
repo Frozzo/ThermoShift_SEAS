@@ -32,7 +32,7 @@ Il *Planner* predittivo con utility function **non** fa parte di questa iterazio
 | 1.3 | Knowledge: Telegraf → InfluxDB → Grafana | ✅ completato e verificato (7 test di coerenza + pipeline end-to-end) |
 | 1.4 | `sim-uncertainty`: disturbi e guasti | ✅ completato e verificato (30 + 17 test, scenario `fan_fault` dal vivo) |
 | 1.5 | `master-ap`: loop MAPE e baseline reattiva | ✅ completato e verificato (46 test, `baseline` e `fan_fault` dal vivo) |
-| 1.6 | Analyze v1: trend, disaster horizon, diagnostica ventole | ⏳ da fare |
+| 1.6 | Analyze v1: trend, disaster horizon, diagnostica ventole | ✅ completato e verificato (32 nuovi test; guasto silent rilevato in 10 s, 0 job persi) |
 | 1.7 | Fallback Safety-First + test di accettazione | ⏳ da fare |
 
 ---
@@ -439,6 +439,15 @@ Dallo step 1.5 c'è anche la riga **"Decisioni del Master (Adaptation Data Model
 | *Pesi di routing* | `w_1..3` impilati (somma = 1); un peso a 0 indica un rack escluso |
 | *Ventole dei rack comandate* | `v_fan_1..3` |
 
+Dallo step 1.6 c'è anche la riga **"Analyze: caratteristiche indotte, sintomi e allarmi"**, letta dal bucket `analysis`:
+
+| Pannello | Contenuto |
+| :--- | :--- |
+| *Velocità di riscaldamento dT_in/dt* | pendenza della regressione per rack, in °C/min simulato |
+| *Disaster horizon termico* | secondi alla soglia di 35 °C per rack (3600 = nessun rischio dal trend); area arancio sotto 900 s, rossa sotto 180 s |
+| *Confidenza guasto ventola* | $c_i$ per rack, con linea e area rossa sopra la soglia 0.6 |
+| *Sintomi e allarmi recenti* | tabella degli ultimi 100 sintomi e allarmi: ora, categoria, tipo, gravità, messaggio |
+
 La variabile **Run** in alto (`run_id`, letta dai tag di InfluxDB) filtra tutti i pannelli. Servirà per confrontare run diversi nell'Iterazione 3. La dashboard si aggiorna ogni 5 s. Gli eventi di emergenza arrivano nello step 1.7.
 
 **Che cosa esegue.**
@@ -462,9 +471,9 @@ La variabile **Run** in alto (`run_id`, letta dai tag di InfluxDB) filtra tutti 
 | | |
 | :--- | :--- |
 | **Ruolo MAPE-K** | **Analyze** e **Plan** centralizzati; avvio dell'**Execute** tramite comandi agli Slave |
-| **Tecnologia** | Container `python:3.12-slim` ([../master-ap/Dockerfile](../master-ap/Dockerfile)), pacchetto `master_ap` + `thermoshift_core`, `influxdb-client`, `paho-mqtt` (SciPy arriva nello step 1.6) |
+| **Tecnologia** | Container `python:3.12-slim` ([../master-ap/Dockerfile](../master-ap/Dockerfile)), pacchetto `master_ap` + `thermoshift_core`, `influxdb-client`, `paho-mqtt`, SciPy (regressioni di Analyze) |
 | **Configurazione** | `MASTER_STRATEGY` (oggi `reactive`), `RUN_ID`, credenziali InfluxDB; politica di controllo in [../config/controller.yaml](../config/controller.yaml); parametri fisici condivisi in `config/physics.yaml` |
-| **Stato** | ✅ Step 1.5 (scheletro MAPE + Knowledge reader + baseline reattiva + dispatcher, 46 test, verificato dal vivo); ⏳ 1.6 (Analyze), 1.7 (fallback) |
+| **Stato** | ✅ Step 1.5 (scheletro MAPE + Knowledge reader + baseline reattiva + dispatcher); ✅ Step 1.6 (Analyze v1 + esclusione nei limiti della capacità); 78 test, verificato dal vivo; ⏳ 1.7 (fallback) |
 
 **Che cosa fa.** È il "cervello" del sistema. A intervalli regolari guarda lo stato del Data Center, capisce se qualcosa sta andando storto o sta per farlo, decide i nuovi valori degli attuatori e li invia agli Slave.
 
@@ -499,15 +508,29 @@ I sotto-componenti, uno per package Python:
   * il `RUN_ID` è validato (`[A-Za-z0-9._-]`) prima di finire in una query, il che impedisce di iniettare codice Flux.
 * La costruzione dell'istantanea (`build_snapshot`) è una funzione **pura**, testata senza database.
 
-**b) `analyze/` — Analyze.** Nello step 1.5 è un segnaposto: restituisce un `AnalysisResult` con le sole ventole guaste **segnalate** (`fan_ok = 0`). L'interfaccia è già quella definitiva.
+**b) `analyze/` — Analyze v1** (step 1.6; [analyzer.py](../master-ap/src/master_ap/analyze/analyzer.py))
+* *Che cosa fa:* trasforma i dati grezzi in **informazioni** utili a decidere, le "caratteristiche indotte" della Spec §4.2. È una **funzione pura** dell'istantanea, senza stato nascosto: persistenza e isteresi vengono dalle finestre storiche della Knowledge. Le soglie sono nella sezione `analyze` di `controller.yaml`.
+* *Che cosa esegue*, per ogni rack a ogni decisione:
 
-**Analyze v1** (step 1.6), previsto:
-* *Che cosa fa:* trasforma i dati grezzi in **informazioni** utili a decidere (le "caratteristiche indotte" della Spec §4.2).
-* *Che cosa esegue:*
-  * `trends.py`: regressione lineare (`scipy.stats.linregress`) di $T_{in,i}$ sulla finestra mobile, che dà la velocità di riscaldamento $dT_{in,i}/dt$;
-  * `horizon.py`: *disaster horizon* termico $DH_{T,i} = (35 - T_{in,i}) / (dT/dt)$, cioè **quanti secondi mancano** alla soglia critica se il trend continua;
-  * `anomaly.py`: **diagnostica di coerenza delle ventole**. Confronta gli RPM attesi (dal comando $v_{fan}$) con quelli misurati e il riscaldamento con il carico. Rileva anche i guasti *silent*.
-* *Output:* sintomi su `events/symptoms` (es. `{"type": "FAN_ANOMALY", "rack": 2, "confidence": 0.9}`), allarmi su `alerts/safety` (es. $DH_T$ sotto soglia, $T_{in} \ge 33$ °C), metriche su `analysis/metrics`.
+| Modulo | Calcolo | Risultato |
+| :--- | :--- | :--- |
+| [trends.py](../master-ap/src/master_ap/analyze/trends.py) | regressione lineare (`scipy.stats.linregress`) di $T_{in,i}$ sugli ultimi 60 s **simulati**, con almeno 4 campioni | pendenza $dT_{in,i}/dt$, $R^2$, numero di campioni; `None` se non stimabile |
+| [horizon.py](../master-ap/src/master_ap/analyze/horizon.py) | $DH_{T,i} = (35 - T_{in,i}) / (dT/dt)$ se la pendenza è ≥ 0.001 °C/s e $R^2 \ge 0.5$ | secondi simulati alla soglia critica ($\infty$ se il trend non è un rischio affidabile, 0 se già oltre) |
+| [anomaly.py](../master-ap/src/master_ap/analyze/anomaly.py) | **diagnostica di coerenza delle ventole**: $c_i = 0.7 \cdot e^{rpm}_i + 0.3 \cdot e^{th}_i$. $e^{rpm}_i$ è la frazione degli ultimi 3 campioni con RPM < 50 % dell'atteso $RPM_{max,i} \cdot v_{fan,i}$ (dal modello fisico condiviso); $e^{th}_i$ è il riscaldamento rispetto a 0.01 °C/s a ventola accesa | confidenza di guasto; **ventola guasta se $c_i \ge 0.6$** oppure se `fan_ok = 0` |
+
+* *Proprietà chiave della diagnostica:*
+  * **rileva i guasti `silent`**, perché non si fida del flag ma confronta RPM comandati e misurati;
+  * **il solo riscaldamento non basta mai** ($0.3 < 0.6$): un'ondata di calore scalda tutti i rack e non deve far "guastare" le ventole. La configurazione viene rifiutata se `w_thermal ≥ suspect_confidence`;
+  * **rilascio automatico** dopo la riparazione: quando gli ultimi campioni tornano coerenti, la confidenza scende.
+* *Output*, pubblicati a ogni decisione (Telegraf li salva nel bucket `analysis`, con `type`, `severity`, `kind`, `level` e `rack_id` come tag):
+
+| Topic | Contenuto |
+| :--- | :--- |
+| `thermoshift/analysis/metrics` | per rack: `dtdt_i` (°C/min), `r2_i`, `dh_i` (s, con tetto a 3600), `fan_conf_i`, `fan_suspect_i`; più `n_symptoms`, `n_alerts`, `critical` |
+| `thermoshift/events/symptoms` | `THERMAL_RISE` ($DH < 900$ s; `critical` se < 180 s), `FAN_ANOMALY` (guasto rilevato dalla diagnostica), `FAN_FAILURE_REPORTED` (guasto riportato dalla sonda); con un messaggio leggibile e i valori numerici |
+| `thermoshift/alerts/safety` | **allarmi critici** per il fallback dello step 1.7: `T_IN_HIGH` ($T_{in} \ge 33$ °C), `DISASTER_HORIZON` ($DH < 180$ s), `RH_CRITICAL` ($RH_{in}$ entro 3 punti da 20 % o 80 %) |
+
+* *Uso nel Plan:* i rack con ventola guasta (`suspect_fans`) sono esclusi dal routing **nei limiti della capacità residua** (vedi sotto) e le ventole dei rack sani salgono almeno a 0.8.
 
 **c) `plan/` — Strategie di decisione (Strategy Pattern)** ([strategy.py](../master-ap/src/master_ap/plan/strategy.py), [reactive.py](../master-ap/src/master_ap/plan/reactive.py))
 * *Che cosa fa:* decide il vettore di controllo $u(k)$. La logica sta dietro un'interfaccia comune, `ControlStrategy.decide(snapshot, analysis) -> Decision`, così si può cambiare strategia senza toccare il resto: `build_strategy(MASTER_STRATEGY)`, oggi `reactive`, `utility` dallo step 2.4. Una `Decision` contiene il `ControlVector` completo, il nome della strategia, il flag di emergenza e le **motivazioni** in forma leggibile.
@@ -519,7 +542,8 @@ I sotto-componenti, uno per package Python:
 | Ventola del rack $i$ | gradini sulla **sua** $T_{in,i}$ | < 23 °C: 0.4 · < 26: 0.6 · < 29: 0.8 · oltre: 1.0 |
 | Serrande free cooling | apertura proporzionale a $\Delta T = \min_i T_{in,i} - T_{ext}$; chiuse se $RH_{ext}$ è fuori da 30–65 % o se l'aria esterna allontanerebbe $RH_{in}$ dalla banda morta (prima leva igrometrica, Spec §4.1) | chiuse con ΔT < 3 °C, tutte aperte con ΔT ≥ 8 °C; **isteresi** di 2 punti di RH per la riapertura; **banda morta del comando** 0.1 |
 | Umidificatore / deumidificatore | isteresi (Spec §4.1) | hum acceso sotto 37 %, spento sopra 40 %; dehum acceso sopra 58 %, spento sotto 55 %; intensità 0.5, oppure 1.0 sotto 30 % o sopra 70 % |
-| Pesi di routing | $w_i \propto \mu_i \cdot (35 - T_{in,i})$ (capacità × margine termico); 0 per i rack con ventola guasta | variazioni < 0.05 ignorate; se tutti i rack sono al limite il traffico viene comunque servito (Hard Goal 2) |
+| Pesi di routing | $w_i \propto \mu_i \cdot (35 - T_{in,i})$ (capacità × margine termico). Rack con ventola guasta **esclusi nei limiti della capacità residua** (step 1.6, Spec §4.1): se $\lambda_{in} > 0.9 \sum_{sani} \mu_i$, i rack sani vengono riempiti al 90 % della **propria** capacità e l'eccedenza va ai rack guasti, in proporzione a $\mu_i$ | variazioni < 0.05 ignorate; se tutti i rack sono al limite il traffico viene comunque servito (Hard Goal 2) |
+| Ventole con un rack guasto | le ventole dei rack sani salgono almeno a `fan_boost_on_suspect` | 0.8 |
 | $f_{cpu}$ | sempre 1.0 | il *throttling* preventivo spetta al fallback (step 1.7) |
 
   *Interpretazione dell'isteresi igrometrica.* La Spec dice "umidificatore attivato sotto la fascia 35–40 % finché $RH_{in}$ non rientra sopra il 40 %". L'abbiamo implementata con accensione **dentro** la fascia (sotto 37 %) e spegnimento al rientro in banda morta (40 %); per il deumidificatore, simmetricamente, accensione sopra 58 % e spegnimento a 55 %. I valori sono configurabili, e la configurazione viene validata (deve valere `20 < hum_on < hum_off ≤ dehum_off < dehum_on < 80`).
@@ -544,7 +568,7 @@ I sotto-componenti, uno per package Python:
 **e) Registro delle decisioni (Adaptation Data Model).** A ogni decisione il Master pubblica su `thermoshift/adaptation/plan` un record piatto: `sim_time`, `cycle`, `strategy` (tag in InfluxDB), `emergency`, `decision_ms`, `n_commands`, tutti i comandi (`p_comp`, `v_crac`, `u_hum`, `u_dehum`, `a_fc`, `w_1..3`, `f_cpu_1..3`, `v_fan_1..3`) e `rationale` (le motivazioni). Telegraf lo salva nel bucket `adaptation` e Grafana lo mostra nella riga "Decisioni del Master".
 
 **Verifica.**
-* Unit test (46): `docker compose --profile test run --rm tests pytest master-ap -v`. Coprono:
+* Unit test (78): `docker compose --profile test run --rm tests pytest master-ap -v`. Oltre ai 32 test di Analyze e dell'esclusione nei limiti della capacità (step 1.6), coprono:
   * ogni regola della baseline, isteresi comprese;
   * il ritmo sul tempo simulato;
   * nessuna decisione con Knowledge assente o non aggiornata;
@@ -569,6 +593,20 @@ I sotto-componenti, uno per package Python:
   * **0 job scartati**.
 
   Il rack guasto riceve però ancora il 30 % del carico: escluderlo è compito della diagnostica di coerenza dello step 1.6.
+* **Integrazione step 1.6**, scenario `fan_fault` a 20× (circa 4000 s simulati), confrontata con la verità di riferimento del bucket `simulation` (guasto a 600 s, riparazione a 3600 s). La prima versione escludeva del tutto il rack guasto; la seconda lo esclude nei limiti della capacità residua:
+
+| Metrica | v1: esclusione totale | v2: esclusione nei limiti della capacità |
+| :--- | :--- | :--- |
+| Rilevamento del guasto **silent** | 625 s (+25 s) | **610 s (+10 s)** |
+| Falsi `FAN_ANOMALY` su rack 1 e 3 | nessuno | nessuno |
+| Allarmi critici | nessuno | nessuno |
+| $T_{in,2}$ massima | 24.4 °C | 26.5 °C |
+| Peso $w_2$ dopo il rilevamento | 0 | 0.064 (eccedenza del traffico) |
+| **Job scartati** | **3676** (circa 1.7 % del traffico) | **0** |
+| Coda globale massima | 700 job | 0.6 job |
+| Rilascio dopo la riparazione | 3605 s | 3615 s |
+
+  La v1 rispettava l'Hard Goal 1 ma **violava l'Hard Goal 2**. Senza il rack 2 la capacità sana (70 job/s) non bastava per $\lambda_{in} \approx 70 \pm 4$ job/s, quindi le code si riempivano e i job venivano scartati. La v2 rispetta entrambi. Per confronto: senza diagnostica (step 1.5) il rack guasto restava al 30 % del carico e arrivava a 29.3 °C; senza alcun controllo (step 1.4) superava i 41 °C.
 
 ---
 
@@ -587,10 +625,10 @@ I sotto-componenti, uno per package Python:
   * `shared/thermoshift_core/tests`, 45 test;
   * `sim-datacenter/tests`, 61 test (44 dello step 1.2 + 17 su guasti, clock e disturbi dello step 1.4);
   * `sim-uncertainty/tests`, 30 test;
-  * `master-ap/tests`, 46 test;
+  * `master-ap/tests`, 78 test (46 dello step 1.5 + 32 di Analyze e routing dello step 1.6);
   * `tests/test_infrastructure.py`, 7 test. Senza avviare lo stack, controllano che la configurazione resti coerente con il codice: l'instradamento topic → bucket di Telegraf coincide con `topics.BUCKET_ROUTING`; ogni topic di telemetria ha esattamente una regola di parsing; i bucket usati esistono; lo script di init ha fine riga LF; i pannelli Grafana usano la datasource provisionata; Telegraf e Grafana hanno lo stesso token di InfluxDB.
 
-  Totale attuale: **189 test**. Nello step 1.7 si aggiunge il test di integrazione `tests/integration/test_iteration1.py`.
+  Totale attuale: **221 test**. Nello step 1.7 si aggiunge il test di integrazione `tests/integration/test_iteration1.py`.
 * **Codice sempre aggiornato senza ricostruire:** il repository è montato in `/workspace` e `PYTHONPATH` punta ai sorgenti montati, che hanno la precedenza sul pacchetto installato nell'immagine. L'immagine va ricostruita (`docker compose --profile test build tests`) solo quando cambiano le dipendenze nel `pyproject.toml`.
 * `THERMOSHIFT_PHYSICS_CONFIG=/workspace/config/physics.yaml`: i test usano lo stesso file di parametri dei servizi.
 * Grazie al profilo `test`, il servizio non parte con un normale `docker compose up`.
@@ -618,7 +656,7 @@ Esempio con lo scenario `fan_fault`, guasto *silent* sul rack 2:
 | Scenario | Criterio di successo |
 | :--- | :--- |
 | `baseline` | 0 campioni con $T_{in,i} \ge 35$ °C; 0 campioni con $RH_{in}$ fuori da 20–80 % |
-| `fan_fault` | Guasto rilevato entro K cicli (valore da annotare); nessuna violazione termica; rack guasto escluso dal routing |
+| `fan_fault` | Guasto rilevato entro K cicli (misurato nello step 1.6: 1 ciclo, 10 s simulati); nessuna violazione termica; rack guasto escluso dal routing nei limiti della capacità residua; 0 job scartati |
 | `stress_test` | Almeno un'attivazione del fallback di emergenza, seguita dal rientro in modalità normale |
 
 Comando (disponibile dallo step 1.7):
@@ -638,3 +676,4 @@ docker compose --profile test run --rm tests pytest tests/integration/test_itera
 | 1.3 | 2026-12-15 | **P5 deciso** (Spec §2.2: Telegraf unico scrittore, instradamento topic → bucket, topic `analysis/*` e `adaptation/*`). `influxdb` 2.7.11 con setup automatico e script per i bucket `analysis`/`adaptation`; `telegraf` 1.32.3 con 3 input MQTT e instradamento per tag `bucket`; `grafana` 11.3.1 con datasource e dashboard provisionate (riga 1 della Spec §6.3); `topics.BUCKET_ROUTING`; `tests/test_infrastructure.py`, 7 controlli di coerenza tra codice e configurazione. **Verifica:** 96/96 test; bucket creati; dati di 5 measurement con tag `rack_id` e `run_id` in InfluxDB; datasource Grafana OK; le query dei 6 pannelli restituiscono le serie attese. |
 | 1.4 | 2026-12-15 | **P8 deciso** (Spec §6.2: guasti `reported`/`silent`, riparazione; disturbi sincronizzati sul clock simulato; bucket *ground truth* `simulation`, Spec §2.2). `sim-uncertainty`: profili (ciclo giornaliero, gradini, deriva, rumore deterministico da seed), scenari YAML con validazione rigorosa (`baseline`, `fan_fault`), iniettore guidato da `thermoshift/sim/clock`. `sim-datacenter`: integrità fisica e flag riportato separati, pubblicazione del clock, ricezione e validazione di disturbi e guasti. Telegraf: quarto input → bucket `simulation`. **Verifica:** 143/143 test. Un test sulla lisciatura della deriva aveva una soglia arbitraria: sostituita con autocorrelazione e limite analitico. Integrazione: guasto silent esattamente a t = 600 s, rack 2 oltre i 35 °C a t = 1200 s in assenza di controllo, ground truth in InfluxDB. |
 | 1.5 | 2026-12-15 | **P4 deciso** (Spec §3: il Master legge solo da InfluxDB; ritmo sul tempo simulato osservato; nessuna decisione con dati vecchi o incompleti). `master-ap`: Knowledge reader (istantanea + storico, costruzione pura e testata), Analyze segnaposto, Strategy Pattern (`ControlStrategy`, `Decision`, `build_strategy`), `ReactiveThresholdStrategy` senza stato configurata da `config/controller.yaml`, dispatcher dei soli comandi cambiati con resync periodico, registro delle decisioni su `adaptation/plan`; Telegraf: tag `strategy`; Grafana: riga "Decisioni del Master"; immagine `tests` con tutti i pacchetti. **Verifica:** 189/189 test. Difetto trovato dal vivo e corretto: le serrande cambiavano in 34 decisioni su 67 per il rumore di $T_{ext}$; con la banda morta 0.1 sul comando i cambi sono scesi a 6 e i comandi inviati da 67 a 42. `baseline`: $T_{in}$ ≤ 24.0 °C, $RH_{in}$ 47–55 %. `fan_fault` silent: $T_{in,2}$ massimo 29.3 °C (41.9 °C senza Master), 0 job scartati. |
+| 1.6 | 2026-12-15 | Analyze v1 (`trends.py` con regressione SciPy su finestra in tempo simulato, `horizon.py`, `anomaly.py` con diagnostica di coerenza a doppia evidenza RPM + termica, `analyzer.py` con sintomi e allarmi, `messages.py`); pubblicazione su `analysis/metrics`, `events/symptoms` e `alerts/safety`; boost delle ventole sane; sezione `analyze` in `controller.yaml`; tag di sintomi e allarmi in Telegraf; riga Grafana "Analyze". Spec §4.1–4.2 aggiornate (soglie di isteresi, regole di calcolo, conciliazione Hard Goal 1/2). **Verifica:** 221/221 test. **Difetto trovato dal vivo e corretto:** l'esclusione totale del rack guasto scartava 3676 job (Hard Goal 2 violato, capacità sana 70 job/s per $\lambda \approx 70$); con l'esclusione nei limiti della capacità i job scartati sono 0. `fan_fault`: guasto silent rilevato in 10 s, nessun falso positivo, $T_{in,2}$ ≤ 26.5 °C, rilascio 15 s dopo la riparazione. |

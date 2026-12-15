@@ -257,6 +257,102 @@
         "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 2, "custom": { "lineWidth": 2, "lineInterpolation": "stepAfter", "fillOpacity": 0, "showPoints": "never", "spanNulls": true }, "color": { "mode": "palette-classic" } },
         "overrides": []
       }
+    },
+    {
+      "type": "row",
+      "id": 300,
+      "title": "Analyze: caratteristiche indotte, sintomi e allarmi (Spec §4.2)",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 25 },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 31,
+      "title": "Velocità di riscaldamento dT_in/dt",
+      "description": "Pendenza della regressione lineare di T_in sulla finestra mobile (°C al minuto simulato).",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 26 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"analysis\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"metrics\" and r.run_id == \"${run_id}\")\n  |> filter(fn: (r) => r._field == \"dtdt_1\" or r._field == \"dtdt_2\" or r._field == \"dtdt_3\")\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: if r._field == \"dtdt_1\" then \"rack 1\" else if r._field == \"dtdt_2\" then \"rack 2\" else \"rack 3\"}))\n  |> group(columns: [\"_field\"])"
+        }
+      ],
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "fieldConfig": { "defaults": { "unit": "none", "decimals": 2, "custom": { "axisLabel": "°C/min", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": true }, "color": { "mode": "palette-classic" } }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "id": 32,
+      "title": "Disaster horizon termico",
+      "description": "Secondi simulati prima di raggiungere 35 °C se il trend continua (3600 = nessun rischio dal trend). Area rossa: sotto la soglia critica di 180 s.",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 26 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"analysis\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"metrics\" and r.run_id == \"${run_id}\")\n  |> filter(fn: (r) => r._field == \"dh_1\" or r._field == \"dh_2\" or r._field == \"dh_3\")\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: if r._field == \"dh_1\" then \"rack 1\" else if r._field == \"dh_2\" then \"rack 2\" else \"rack 3\"}))\n  |> group(columns: [\"_field\"])"
+        }
+      ],
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "min"] }, "tooltip": { "mode": "multi", "sort": "asc" } },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s", "min": 0, "max": 3600,
+          "custom": { "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": true, "thresholdsStyle": { "mode": "line+area" } },
+          "color": { "mode": "palette-classic" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "rgba(242, 73, 92, 0.18)", "value": null }, { "color": "rgba(255, 152, 48, 0.10)", "value": 180 }, { "color": "transparent", "value": 900 } ] }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 33,
+      "title": "Confidenza guasto ventola (diagnostica di coerenza)",
+      "description": "0.7 × evidenza RPM + 0.3 × evidenza termica. Sopra 0.6 la ventola è considerata guasta e il rack escluso dal routing.",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 26 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"analysis\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"metrics\" and r.run_id == \"${run_id}\")\n  |> filter(fn: (r) => r._field == \"fan_conf_1\" or r._field == \"fan_conf_2\" or r._field == \"fan_conf_3\")\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: if r._field == \"fan_conf_1\" then \"rack 1\" else if r._field == \"fan_conf_2\" then \"rack 2\" else \"rack 3\"}))\n  |> group(columns: [\"_field\"])"
+        }
+      ],
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit", "min": 0, "max": 1, "decimals": 2,
+          "custom": { "lineWidth": 2, "lineInterpolation": "stepAfter", "fillOpacity": 0, "showPoints": "never", "spanNulls": true, "thresholdsStyle": { "mode": "line+area" } },
+          "color": { "mode": "palette-classic" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "transparent", "value": null }, { "color": "rgba(242, 73, 92, 0.18)", "value": 0.6 } ] }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "table",
+      "id": 34,
+      "title": "Sintomi e allarmi recenti",
+      "description": "Ultimi sintomi (events/symptoms) e allarmi (alerts/safety) pubblicati da Analyze.",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 34 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"analysis\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => (r._measurement == \"symptoms\" or r._measurement == \"safety\") and r.run_id == \"${run_id}\" and r._field == \"message\")\n  |> map(fn: (r) => ({_time: r._time, categoria: if r._measurement == \"symptoms\" then \"sintomo\" else \"ALLARME\", tipo: if r._measurement == \"symptoms\" then r.type else r.kind, gravita: if r._measurement == \"symptoms\" then r.severity else r.level, messaggio: r._value}))\n  |> group()\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 100)"
+        }
+      ],
+      "options": { "showHeader": true, "cellHeight": "sm" },
+      "fieldConfig": {
+        "defaults": { "custom": { "align": "left" } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "_time" }, "properties": [ { "id": "displayName", "value": "ora" }, { "id": "custom.width", "value": 180 } ] },
+          { "matcher": { "id": "byName", "options": "gravita" }, "properties": [ { "id": "displayName", "value": "gravità" }, { "id": "custom.width", "value": 100 } ] },
+          { "matcher": { "id": "byName", "options": "categoria" }, "properties": [ { "id": "custom.width", "value": 100 } ] },
+          { "matcher": { "id": "byName", "options": "tipo" }, "properties": [ { "id": "custom.width", "value": 200 } ] }
+        ]
+      }
     }
   ]
 }

@@ -213,9 +213,26 @@ Gli obiettivi del sistema sono suddivisi in vincoli inviolabili (**Hard Goals**)
 
 1. **Obiettivo 1 (Hard Goal — Sicurezza Hardware Termo-Igrometrica):** Mantenere $T_{in,i} < 35\,^\circ\text{C}$ su tutti i rack, evitare l'invio di nuovi carichi a nodi prossimi alla saturazione o con ventola guasta ($F_{ok,i} = 0$) e mantenere $20\% < RH_{in} < 80\%$ (prevenendo scariche elettrostatiche sotto il $20\%$ e condensa sopra l'$80\%$).
 2. **Obiettivo 2 (Hard Goal — Continuità di Servizio):** Smaltire tutto il traffico computazionale in ingresso ($\lambda_{in}$) senza scartare richieste, compatibilmente con la capacità residua complessiva del cluster.
+
+   **Conciliazione tra Obiettivo 1 e Obiettivo 2.** Escludere *completamente* dal routing un rack con ventola guasta può ridurre la capacità del cluster sotto il traffico in ingresso. Con la calibrazione di riferimento, senza il rack 2 restano $40 + 30 = 70$ job/s per $\lambda_{in} \approx 70$ job/s, e i job verrebbero scartati, violando l'Obiettivo 2. La regola adottata è quindi: **un rack con ventola guasta è escluso nei limiti della capacità residua**.
+   * I rack sani vengono riempiti fino a un'utilizzazione obiettivo $U_{max} = 0.9$, cioè $U_{max} \sum_{i \in sani} \mu_i$ job/s.
+   * Solo l'eccedenza $\lambda_{in} - U_{max} \sum_{sani} \mu_i$ viene instradata sui rack guasti, ripartita in proporzione alla loro capacità.
+
+   La quota residua è piccola (circa 6–10 % del traffico nello scenario di riferimento) e termicamente sostenibile grazie al CRAC. È comunque sorvegliata da *Analyze*: se il rack guasto si avvicina alla soglia scatta il *fallback* (Sezione 5.1). Nel *Planner* (Iterazione 2) la stessa conciliazione emerge dal filtro Hard Goals, che scarta sia i piani con $\hat{T}_{in,i} \ge 35\,^\circ\text{C}$ sia quelli con job scartati in presenza di capacità residua.
 3. **Obiettivo 3 (Soft Goal — Minimizzazione Energetica):** Minimizzare il consumo elettrico complessivo ($\text{kW}$) di CRAC, ventole e server, mantenendo $RH_{in}$ nella banda morta ($40\% \le RH_{in} \le 55\%$) con umidificatore e deumidificatore spenti e soglie di isteresi per evitare commutazioni rapide (*chattering*):
    * Se $RH_{in} < 40\%$: ridurre prima l'apertura delle serrande se l'aria esterna è più secca ($RH_{ext} < RH_{in}$), attivando l'umidificatore sotto la fascia $35\%\text{–}40\%$ finché $RH_{in}$ non rientra sopra il $40\%$.
    * Se $RH_{in} > 55\%$: chiudere la serranda se l'aria esterna è più umida ($RH_{ext} > RH_{in}$), attivando il ciclo di deumidificazione oltre la fascia $55\%\text{–}60\%$ per restare lontani dal limite critico dell'$80\%$.
+
+   **Soglie di isteresi adottate** (configurabili in `config/controller.yaml`, sezione `reactive.humidity`):
+
+   | Attuatore | Accensione | Spegnimento | Intensità |
+   | :--- | :--- | :--- | :--- |
+   | Umidificatore | $RH_{in} < 37\%$ (dentro la fascia $35\text{–}40\%$) | $RH_{in} \ge 40\%$ (rientro in banda morta) | $0.5$; $1.0$ se $RH_{in} < 30\%$ |
+   | Deumidificatore | $RH_{in} > 58\%$ (dentro la fascia $55\text{–}60\%$) | $RH_{in} \le 55\%$ (rientro in banda morta) | $0.5$; $1.0$ se $RH_{in} > 70\%$ |
+
+   Tra accensione e spegnimento c'è una fascia di 3 punti in cui l'attuatore mantiene lo stato precedente. Questo è ciò che impedisce il *chattering*. Lo stato precedente è quello **osservato** dalla sonda del CRAC (`u_hum`, `u_dehum`), quindi la regola funziona anche dopo un riavvio del Master. La configurazione viene rifiutata se non vale $20 < \text{hum}_{on} < \text{hum}_{off} \le \text{dehum}_{off} < \text{dehum}_{on} < 80$.
+
+   La stessa logica vale per la serranda. Se è chiusa per motivi igrometrici, si riapre solo quando $RH_{in}$ è rientrata di 2 punti nella banda morta (sotto il $53\%$ o sopra il $42\%$). Inoltre, variazioni dell'apertura inferiori a $0.1$ rispetto alla posizione attuale vengono ignorate.
 4. **Obiettivo 4 (Soft Goal — Efficienza PUE e Bilanciamento Termico):** Minimizzare il PUE bilanciando le temperature operative tra i tre rack.
 5. **Obiettivo 5 (Robustezza):** Rilevare tempestivamente guasti alle ventole, picchi termici improvvisi e variazioni repentine di $T_{ext}$ o $RH_{ext}$, riconfigurando il sistema per continuare a operare in sicurezza.
 
@@ -229,6 +246,25 @@ Il modulo **Analyze** del Master calcola nella *Knowledge* quattro **caratterist
 * **Deriva igrometrica e Disaster Horizon dell'umidità:** stima $\frac{dRH_{in}}{dt}$ e il tempo residuo prima dell'uscita dalla banda morta ($40\%\text{–}55\%$) o del raggiungimento dei limiti critici ($20\%$ e $80\%$).
 * **Convenienza termo-igrometrica del Free Cooling:** valuta congiuntamente il salto termico $\Delta T_{fc} = \min_i(T_{in,i}) - T_{ext}$ e il differenziale igrometrico $\Delta RH_{fc} = RH_{ext} - RH_{in}$, penalizzando o inibendo le serrande se l'aria esterna allontana $RH_{in}$ dalla banda morta.
 * **Diagnostica di coerenza ventole (Anomaly Detection):** confronta carico CPU $U_i(k)$, incremento termico e RPM misurati per individuare tempestivamente ventole bloccate ($F_{ok,i} = 0$).
+
+**Regole di calcolo adottate** (parametri in `config/controller.yaml`, sezione `analyze`):
+* **Trend.** Regressione lineare ai minimi quadrati di $T_{in,i}$ sui campioni degli ultimi $W = 60$ s **simulati**. La finestra è selezionata sul `sim_time` dei campioni, quindi funziona anche con campionamento non uniforme. Servono almeno 4 campioni, altrimenti il trend è "non stimabile", che è diverso da "piatto".
+* **Disaster horizon.** $DH_{T,i}$ è calcolato solo se $dT_{in,i}/dt \ge 0.001$ °C/s e la regressione ha $R^2 \ge 0.5$. Altrimenti $DH_{T,i} = \infty$: il trend non mostra un rischio affidabile. Se $T_{in,i} \ge 35$ °C, $DH_{T,i} = 0$.
+* **Diagnostica ventole.** La confidenza di guasto del rack $i$ combina due evidenze indipendenti:
+  $$c_i = w_{rpm} \cdot e^{rpm}_i + w_{th} \cdot e^{th}_i, \qquad w_{rpm} = 0.7,\ w_{th} = 0.3$$
+  * $e^{rpm}_i$ è la frazione degli ultimi 3 campioni in cui gli RPM misurati sono inferiori al 50 % di quelli attesi, $RPM_{max,i} \cdot v_{fan,i}$, calcolati dal modello fisico condiviso. I campioni con $v_{fan,i} < 0.1$ non sono informativi.
+  * $e^{th}_i = \min(1, (dT_{in,i}/dt)/0.01\ \text{°C/s})$ quando la ventola è comandata accesa.
+
+  La ventola è considerata guasta se $c_i \ge 0.6$, oppure se la sonda riporta `fan_ok = 0` ($c_i = 1$). Poiché $w_{th} < 0.6$, **il solo riscaldamento non può mai segnalare un guasto**: un'ondata di calore scalda tutti i rack. L'evidenza termica serve solo ad anticipare il rilevamento quando gli RPM sono già incoerenti. La finestra degli ultimi campioni dà persistenza (servono più campioni incoerenti) e rilascio automatico dopo la riparazione.
+* **Sintomi** (`thermoshift/events/symptoms`):
+  * `THERMAL_RISE` se $DH_{T,i} < 900$ s (`critical` se $< 180$ s);
+  * `FAN_ANOMALY` per una ventola guasta rilevata dalla diagnostica;
+  * `FAN_FAILURE_REPORTED` per un guasto riportato dalla sonda.
+* **Allarmi critici** (`thermoshift/alerts/safety`), destinati al *fallback* della Sezione 5.1:
+  * `T_IN_HIGH` se $T_{in,i} \ge 33$ °C;
+  * `DISASTER_HORIZON` se $DH_{T,i} < 180$ s;
+  * `RH_CRITICAL` se $RH_{in}$ è entro 3 punti dai limiti critici del 20 % e dell'80 %.
+* **Metriche** (`thermoshift/analysis/metrics`), un record per ciclo con, per ciascun rack: $dT/dt$ (°C/min), $R^2$, $DH_T$ (s, pubblicato con tetto a 3600 s perché InfluxDB non memorizza $\infty$), confidenza e stato di guasto della ventola.
 
 ---
 

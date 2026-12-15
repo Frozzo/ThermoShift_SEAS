@@ -238,7 +238,7 @@ ThermoShift_SEAS/
 - **Commit:** `feat(master): MAPE loop skeleton, influx knowledge reader and reactive baseline strategy`
 
 ### Step 1.6 — Analyze v1: trend termici, disaster horizon e diagnostica ventole
-- [ ] **Cosa implementa**
+- [x] **Cosa implementa** (correzione emersa dalla verifica: il rack con ventola guasta è escluso dal routing **nei limiti della capacità residua**, per non violare l'Hard Goal 2, Spec §4.1; boost delle ventole sane)
   - `analyze/trends.py`: $\frac{dT_{in,i}}{dt}$ tramite regressione lineare (`scipy.stats.linregress`) su una finestra mobile di W campioni, con pendenza, $R^2$ e numero di campioni.
   - `analyze/horizon.py`: $DH_{T,i} = (35 - T_{in,i}) / (dT/dt)$ solo se la pendenza è positiva e significativa, altrimenti `inf`.
   - `analyze/anomaly.py`: diagnostica di coerenza delle ventole (Spec §4.2), che confronta RPM attesi (da $v_{fan,i}$) e misurati e l'incremento termico rispetto al carico $U_i$. Restituisce `fan_suspect`/`fan_failed` con un livello di confidenza, così da gestire anche i guasti *silent* di **[P8]**.
@@ -247,7 +247,7 @@ ThermoShift_SEAS/
 - **Spiegazione:** qui il sistema diventa *proattivo* in forma minima. Il disaster horizon dice *quanto tempo resta* prima della violazione, non solo *se* c'è violazione. La diagnostica di coerenza serve perché un flag di guasto non è sempre affidabile.
 - **Come testare**
   - Unit test: serie sintetica lineare → pendenza esatta; serie piatta → `DH = inf`; RPM a 0 con $v_{fan}=0.8$ → `FAN_ANOMALY`.
-  - Integrazione con `SCENARIO=fan_fault` (mode `silent`): ✅ il sintomo `FAN_ANOMALY` sul rack giusto compare entro K cicli dal guasto (annotare K: è la prima misura di *Failure Avoidance*). ✅ Il peso di routing del rack guasto va a 0.
+  - Integrazione con `SCENARIO=fan_fault` (mode `silent`): ✅ il sintomo `FAN_ANOMALY` sul rack giusto compare entro K cicli dal guasto (annotare K: è la prima misura di *Failure Avoidance*). ✅ Il rack guasto viene escluso dal routing nei limiti della capacità residua (peso 0 se i rack sani bastano, altrimenti solo l'eccedenza; 0 job scartati). **Misurato: K = 1 ciclo, rilevamento in 10 s simulati.**
 - **Commit:** `feat(analyze): thermal trend regression, disaster horizon and fan coherence diagnostics`
 
 ### Step 1.7 — Fallback *Safety-First* e test di accettazione dell'iterazione 1
@@ -262,7 +262,7 @@ ThermoShift_SEAS/
   docker compose --profile test run --rm tests pytest tests/integration/test_iteration1.py -v
   ```
   - ✅ Scenario `baseline`: 0 campioni con $T_{in,i} \ge 35$ °C, 0 campioni con RH fuori da 20–80 %.
-  - ✅ Scenario `fan_fault`: guasto rilevato, nessuna violazione termica, rack guasto escluso dal routing.
+  - ✅ Scenario `fan_fault`: guasto rilevato, nessuna violazione termica, rack guasto escluso dal routing nei limiti della capacità residua, 0 job scartati.
   - ✅ Scenario `stress_test`: almeno un'attivazione del fallback, poi rientro in modalità normale.
   - ✅ Grafana mostra stato fisico, comandi ed eventi di emergenza.
 - **Commit:** `feat(plan): safety-first fallback decorator and iteration 1 acceptance tests`

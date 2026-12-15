@@ -37,7 +37,7 @@ def main() -> None:
                                    history_window_s=controller.timing.history_window_s)
     loop = MapeLoop(
         reader=reader,
-        analyzer=Analyzer(),
+        analyzer=Analyzer(controller, params),
         strategy=build_strategy(cfg.strategy, controller, params),
         dispatcher=CommandDispatcher(publish, cfg.run_id),
         publish=publish,
