@@ -1,0 +1,73 @@
+# ThermoShift DC — configurazione dell'Autonomic Master (master-ap)
+#
+# Temperature in °C, umidità in %RH, comandi in [0, 1].
+# I tempi "simulati" si riferiscono a sim_time (Spec §6.2), quelli "reali" all'orologio di parete.
+
+control:
+  period_s: 15.0          # SIMULATI: una decisione ogni 15 s simulati (3 passi da 5 s)
+  poll_interval_s: 1.0    # REALI: ogni quanto il Master interroga la Knowledge
+  stale_after_s: 20.0     # REALI: telemetria più vecchia di così = Knowledge non aggiornata → nessuna decisione
+  history_window_s: 300.0 # SIMULATI: finestra storica letta per Analyze (step 1.6)
+  resync_every: 20        # ogni N decisioni ri-invia TUTTI i comandi (recupera Slave riavviati)
+
+# Hard Goals (Spec §4.1, obiettivo 1)
+safety:
+  t_critical: 35.0
+  rh_critical_low: 20.0
+  rh_critical_high: 80.0
+
+# --------------------------------------------------------------------------- #
+# Baseline reattiva a soglie fisse (Spec §7: termine di confronto del Planner)
+# --------------------------------------------------------------------------- #
+reactive:
+  # CRAC a gradini sulla T_in MASSIMA dei rack: prima fascia con max(T_in) < below
+  crac_bands:
+    - {below: 23.0, p_comp: 0.2, v_crac: 0.4}
+    - {below: 26.0, p_comp: 0.4, v_crac: 0.5}
+    - {below: 29.0, p_comp: 0.7, v_crac: 0.7}
+    - {below: 32.0, p_comp: 0.9, v_crac: 0.9}
+    - {below: .inf, p_comp: 1.0, v_crac: 1.0}
+
+  # ventola di ciascun rack a gradini sulla SUA T_in
+  fan_bands:
+    - {below: 23.0, v_fan: 0.4}
+    - {below: 26.0, v_fan: 0.6}
+    - {below: 29.0, v_fan: 0.8}
+    - {below: .inf, v_fan: 1.0}
+
+  # serrande: apertura proporzionale al salto termico ΔT = min(T_in) - T_ext
+  free_cooling:
+    min_delta_t: 3.0      # sotto: serrande chiuse
+    full_delta_t: 8.0     # sopra: serrande aperte al 100 %
+    rh_ext_min: 30.0      # aria esterna troppo secca → chiuse
+    rh_ext_max: 65.0      # aria esterna troppo umida → chiuse
+    # isteresi della regola igrometrica (anti-chattering, Spec §4.1): serrande chiuse perché
+    # RH_in > 55 (o < 40) si riaprono solo quando RH_in è rientrata di questi punti (53 / 42)
+    rh_hysteresis: 2.0
+    # banda morta del comando (anti-thrashing): variazioni dell'apertura inferiori a min_change
+    # rispetto alla posizione attuale vengono ignorate; apertura/chiusura completa sempre applicate.
+    # Senza, il rumore di T_ext produceva un nuovo comando a ogni ciclo (34 su 67 nel run di prova).
+    min_change: 0.1
+
+  # Isteresi igrometrica (Spec §4.1, obiettivo 3). Interpretazione adottata:
+  #  - umidificatore ACCESO quando RH_in scende sotto hum_on_below (dentro la fascia 35–40 %),
+  #    SPENTO quando rientra sopra hum_off_above (40 %, inizio banda morta);
+  #  - deumidificatore ACCESO sopra dehum_on_above (dentro la fascia 55–60 %),
+  #    SPENTO quando rientra sotto dehum_off_below (55 %);
+  #  - intensità "strong" vicino ai limiti critici 20 % / 80 %.
+  #  La prima leva è sempre la serranda: se l'aria esterna spinge RH_in nella direzione
+  #  sbagliata, le serrande vengono chiuse prima di accendere hum/dehum.
+  humidity:
+    hum_on_below: 37.0
+    hum_off_above: 40.0
+    dehum_on_above: 58.0
+    dehum_off_below: 55.0
+    level: 0.5
+    strong_level: 1.0
+    hum_strong_below: 30.0
+    dehum_strong_above: 70.0
+
+  # pesi di routing ∝ capacità μ_i × margine termico (t_critical - T_in,i);
+  # peso 0 ai rack con ventola guasta segnalata (fan_ok = 0)
+  routing:
+    min_change: 0.05      # variazione minima per inviare nuovi pesi (anti-oscillazione)

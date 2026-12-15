@@ -31,7 +31,7 @@ Il *Planner* predittivo con utility function **non** fa parte di questa iterazio
 | 1.2 | `sim-datacenter`: Plant e Slave | ✅ completato e verificato (44 test + integrazione MQTT) |
 | 1.3 | Knowledge: Telegraf → InfluxDB → Grafana | ✅ completato e verificato (7 test di coerenza + pipeline end-to-end) |
 | 1.4 | `sim-uncertainty`: disturbi e guasti | ✅ completato e verificato (30 + 17 test, scenario `fan_fault` dal vivo) |
-| 1.5 | `master-ap`: loop MAPE e baseline reattiva | ⏳ da fare |
+| 1.5 | `master-ap`: loop MAPE e baseline reattiva | ✅ completato e verificato (46 test, `baseline` e `fan_fault` dal vivo) |
 | 1.6 | Analyze v1: trend, disaster horizon, diagnostica ventole | ⏳ da fare |
 | 1.7 | Fallback Safety-First + test di accettazione | ⏳ da fare |
 
@@ -431,7 +431,15 @@ Tutti i bucket hanno retention infinita: i run vanno conservati per i benchmark 
 | *Temperature di ingresso rack e temperatura esterna* | $T_{in,1..3}$ (linee continue), $T_{ext}$ (tratteggiata) | linea e area rossa sopra **35 °C** (Hard Goal 1) |
 | *Umidità relativa interna ed esterna* | $RH_{in}$, $RH_{ext}$ (tratteggiata) | fascia verde **40–55 %** (banda morta), fasce rosse **< 20 %** e **> 80 %** |
 
-La variabile **Run** in alto (`run_id`, letta dai tag di InfluxDB) filtra tutti i pannelli. Servirà per confrontare run diversi nell'Iterazione 3. La dashboard si aggiorna ogni 5 s. Nei prossimi step arrivano i comandi del Master (1.5) e gli eventi di emergenza (1.7).
+Dallo step 1.5 c'è anche la riga **"Decisioni del Master (Adaptation Data Model)"**, letta dal bucket `adaptation`:
+
+| Pannello | Contenuto |
+| :--- | :--- |
+| *Attuatori CRAC e free cooling comandati* | `p_comp`, `v_crac`, `a_fc`, `u_hum`, `u_dehum` a ogni decisione (linee a gradino) |
+| *Pesi di routing* | `w_1..3` impilati (somma = 1); un peso a 0 indica un rack escluso |
+| *Ventole dei rack comandate* | `v_fan_1..3` |
+
+La variabile **Run** in alto (`run_id`, letta dai tag di InfluxDB) filtra tutti i pannelli. Servirà per confrontare run diversi nell'Iterazione 3. La dashboard si aggiorna ogni 5 s. Gli eventi di emergenza arrivano nello step 1.7.
 
 **Che cosa esegue.**
 * Il server Grafana sulla porta **3000**.
@@ -454,34 +462,46 @@ La variabile **Run** in alto (`run_id`, letta dai tag di InfluxDB) filtra tutti 
 | | |
 | :--- | :--- |
 | **Ruolo MAPE-K** | **Analyze** e **Plan** centralizzati; avvio dell'**Execute** tramite comandi agli Slave |
-| **Tecnologia** | Container Python 3.12 con `thermoshift_core`, NumPy/SciPy, `influxdb-client`, `paho-mqtt` |
-| **Stato** | ⏳ Step 1.5 (scheletro + baseline), 1.6 (Analyze), 1.7 (fallback) |
+| **Tecnologia** | Container `python:3.12-slim` ([../master-ap/Dockerfile](../master-ap/Dockerfile)), pacchetto `master_ap` + `thermoshift_core`, `influxdb-client`, `paho-mqtt` (SciPy arriva nello step 1.6) |
+| **Configurazione** | `MASTER_STRATEGY` (oggi `reactive`), `RUN_ID`, credenziali InfluxDB; politica di controllo in [../config/controller.yaml](../config/controller.yaml); parametri fisici condivisi in `config/physics.yaml` |
+| **Stato** | ✅ Step 1.5 (scheletro MAPE + Knowledge reader + baseline reattiva + dispatcher, 46 test, verificato dal vivo); ⏳ 1.6 (Analyze), 1.7 (fallback) |
 
 **Che cosa fa.** È il "cervello" del sistema. A intervalli regolari guarda lo stato del Data Center, capisce se qualcosa sta andando storto o sta per farlo, decide i nuovi valori degli attuatori e li invia agli Slave.
 
-**Che cosa esegue.** Un processo Python (`python -m master_ap.main`) con un **ciclo di controllo periodico**. Ogni ciclo esegue in sequenza:
+**Che cosa esegue.** Il processo `python -m master_ap.main`, che ogni `poll_interval_s` = 1 s **reale** chiama `MapeLoop.run_once()` ([loop.py](../master-ap/src/master_ap/loop.py)):
 
 ```text
-┌───────────────────────────────────────────────────────────────────────────┐
-│ 1. Knowledge reader  query Flux su InfluxDB → KnowledgeSnapshot           │
-│                      (ultimo stato di ogni risorsa + finestre storiche)   │
-│ 2. Analyze           calcola le caratteristiche indotte → AnalysisResult  │
-│                      pubblica sintomi, allarmi e metriche                 │
-│ 3. Plan              strategy.decide(snapshot, analysis) → ControlPlan    │
-│                      (SafeStrategy può scavalcare con il fallback)        │
-│ 4. Dispatcher        ControlPlan → comandi per risorsa, solo quelli       │
-│                      cambiati, su thermoshift/commands/...                │
-│ 5. Log adattamento   piano, strategia, flag emergenza → adaptation/plan   │
-└───────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│ 1. Knowledge reader  query Flux su InfluxDB → KnowledgeSnapshot                    │
+│                      (ultimo stato di ogni sonda + finestre storiche)              │
+│    ├─ dati mancanti o più vecchi di stale_after_s (20 s reali) → NESSUNA decisione │
+│    └─ sim_time avanzato meno di period_s (15 s simulati) → attendi                 │
+│ 2. Analyze           caratteristiche indotte → AnalysisResult   (completo in 1.6)  │
+│ 3. Plan              strategy.decide(snapshot, analysis) → Decision                │
+│ 4. Dispatcher        Decision → comandi per risorsa, SOLO quelli cambiati          │
+│                      (tutti al primo ciclo e ogni resync_every = 20 cicli)         │
+│ 5. Log adattamento   decisione completa + motivazioni → thermoshift/adaptation/plan │
+└────────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+**Ritmo sul tempo simulato (P4).** Il Master non ha un periodo in secondi reali: decide quando il `sim_time` **osservato nella Knowledge** è avanzato di `period_s` = 15 s simulati rispetto all'ultima decisione. Così funziona allo stesso modo con `SIM_SPEEDUP` = 1 o 20. A 20× il passo di lettura di 1 s reale equivale a 20 s simulati, quindi le decisioni arrivano ogni circa 20 s simulati. Se il tempo simulato torna indietro (nuovo run), il ciclo si azzera.
 
 I sotto-componenti, uno per package Python:
 
-**a) `knowledge/` — Knowledge reader**
-* *Che cosa fa:* è l'unico punto in cui il Master legge dati. Trasforma le righe di InfluxDB in oggetti tipizzati.
-* *Che cosa esegue:* query Flux per l'ultimo valore di ogni Probe e per le finestre mobili degli ultimi W campioni. Segnala i dati mancanti o troppo vecchi (*staleness*), perché decidere su dati vecchi è pericoloso.
+**a) `knowledge/` — Knowledge reader** ([snapshot.py](../master-ap/src/master_ap/knowledge/snapshot.py), [influx_reader.py](../master-ap/src/master_ap/knowledge/influx_reader.py))
+* *Che cosa fa:* è l'**unico punto** in cui il Master legge dati, solo dal bucket `telemetry` (mai da `simulation`). Trasforma le righe di InfluxDB in oggetti tipizzati.
+* *Che cosa esegue:* due query Flux filtrate per `run_id`:
+  1. `last()`: l'ultimo valore di ogni campo di ogni sonda, da cui la `KnowledgeSnapshot` con `RackObs` ×3, `CracObs`, `OutdoorObs`, `WorkloadObs` e `FacilityObs`;
+  2. finestra storica di `history_window_s` = 300 s simulati ($T_{in}$, CPU, RPM e $v_{fan}$ per rack, $RH_{in}$), selezionata sul `sim_time` e non sul tempo reale; la userà Analyze nello step 1.6.
+* *Regole di sicurezza:*
+  * se manca **una** sonda o **un** campo richiesto, solleva `KnowledgeUnavailable` e il ciclo non decide;
+  * l'**età** dell'istantanea è quella della sonda più vecchia, e il `sim_time` è il più piccolo tra le sonde (scelta conservativa);
+  * il `RUN_ID` è validato (`[A-Za-z0-9._-]`) prima di finire in una query, il che impedisce di iniettare codice Flux.
+* La costruzione dell'istantanea (`build_snapshot`) è una funzione **pura**, testata senza database.
 
-**b) `analyze/` — Analyze v1** (step 1.6)
+**b) `analyze/` — Analyze.** Nello step 1.5 è un segnaposto: restituisce un `AnalysisResult` con le sole ventole guaste **segnalate** (`fan_ok = 0`). L'interfaccia è già quella definitiva.
+
+**Analyze v1** (step 1.6), previsto:
 * *Che cosa fa:* trasforma i dati grezzi in **informazioni** utili a decidere (le "caratteristiche indotte" della Spec §4.2).
 * *Che cosa esegue:*
   * `trends.py`: regressione lineare (`scipy.stats.linregress`) di $T_{in,i}$ sulla finestra mobile, che dà la velocità di riscaldamento $dT_{in,i}/dt$;
@@ -489,15 +509,22 @@ I sotto-componenti, uno per package Python:
   * `anomaly.py`: **diagnostica di coerenza delle ventole**. Confronta gli RPM attesi (dal comando $v_{fan}$) con quelli misurati e il riscaldamento con il carico. Rileva anche i guasti *silent*.
 * *Output:* sintomi su `events/symptoms` (es. `{"type": "FAN_ANOMALY", "rack": 2, "confidence": 0.9}`), allarmi su `alerts/safety` (es. $DH_T$ sotto soglia, $T_{in} \ge 33$ °C), metriche su `analysis/metrics`.
 
-**c) `plan/` — Strategie di decisione (Strategy Pattern)**
-* *Che cosa fa:* decide il vettore di controllo $u(k)$. La logica è dietro un'interfaccia comune, `ControlStrategy.decide(snapshot, analysis) -> ControlPlan`, così si può cambiare strategia senza toccare il resto (`MASTER_STRATEGY=reactive` in questa iterazione).
-* *Che cosa esegue:*
-  * **`ReactiveThresholdStrategy`** (baseline, step 1.5), con regole a soglie fisse:
-    * compressore, ventilatori CRAC e ventole a gradini in base alle temperature;
-    * serrande aperte solo se l'aria esterna è più fresca e con umidità accettabile;
-    * umidificatore e deumidificatore con l'isteresi della Spec §4.1;
-    * pesi di routing proporzionali al margine termico $(35 - T_{in,i})$, nulli per i rack con ventola guasta o sospetta.
-  * **`SafeStrategy` + `SafetyFirstFallback`** (step 1.7): un *decorator* che avvolge la strategia. Se Analyze segnala un allarme critico, ignora la strategia interna e applica la modalità di emergenza della Spec §5.1:
+**c) `plan/` — Strategie di decisione (Strategy Pattern)** ([strategy.py](../master-ap/src/master_ap/plan/strategy.py), [reactive.py](../master-ap/src/master_ap/plan/reactive.py))
+* *Che cosa fa:* decide il vettore di controllo $u(k)$. La logica sta dietro un'interfaccia comune, `ControlStrategy.decide(snapshot, analysis) -> Decision`, così si può cambiare strategia senza toccare il resto: `build_strategy(MASTER_STRATEGY)`, oggi `reactive`, `utility` dallo step 2.4. Una `Decision` contiene il `ControlVector` completo, il nome della strategia, il flag di emergenza e le **motivazioni** in forma leggibile.
+* *Che cosa esegue:* **`ReactiveThresholdStrategy`**, la baseline della Spec §7. Guarda **solo lo stato attuale** e non fa previsioni. È **senza stato**: isteresi e bande morte usano la posizione degli attuatori osservata dalle sonde, quindi un riavvio del Master non la fa ripartire da zero. Le soglie sono in `controller.yaml`:
+
+| Attuatore | Regola | Soglie (default) |
+| :--- | :--- | :--- |
+| Compressore, ventilatori CRAC | gradini sulla $T_{in}$ **massima** | < 23 °C: 0.2/0.4 · < 26: 0.4/0.5 · < 29: 0.7/0.7 · < 32: 0.9/0.9 · oltre: 1.0/1.0 |
+| Ventola del rack $i$ | gradini sulla **sua** $T_{in,i}$ | < 23 °C: 0.4 · < 26: 0.6 · < 29: 0.8 · oltre: 1.0 |
+| Serrande free cooling | apertura proporzionale a $\Delta T = \min_i T_{in,i} - T_{ext}$; chiuse se $RH_{ext}$ è fuori da 30–65 % o se l'aria esterna allontanerebbe $RH_{in}$ dalla banda morta (prima leva igrometrica, Spec §4.1) | chiuse con ΔT < 3 °C, tutte aperte con ΔT ≥ 8 °C; **isteresi** di 2 punti di RH per la riapertura; **banda morta del comando** 0.1 |
+| Umidificatore / deumidificatore | isteresi (Spec §4.1) | hum acceso sotto 37 %, spento sopra 40 %; dehum acceso sopra 58 %, spento sotto 55 %; intensità 0.5, oppure 1.0 sotto 30 % o sopra 70 % |
+| Pesi di routing | $w_i \propto \mu_i \cdot (35 - T_{in,i})$ (capacità × margine termico); 0 per i rack con ventola guasta | variazioni < 0.05 ignorate; se tutti i rack sono al limite il traffico viene comunque servito (Hard Goal 2) |
+| $f_{cpu}$ | sempre 1.0 | il *throttling* preventivo spetta al fallback (step 1.7) |
+
+  *Interpretazione dell'isteresi igrometrica.* La Spec dice "umidificatore attivato sotto la fascia 35–40 % finché $RH_{in}$ non rientra sopra il 40 %". L'abbiamo implementata con accensione **dentro** la fascia (sotto 37 %) e spegnimento al rientro in banda morta (40 %); per il deumidificatore, simmetricamente, accensione sopra 58 % e spegnimento a 55 %. I valori sono configurabili, e la configurazione viene validata (deve valere `20 < hum_on < hum_off ≤ dehum_off < dehum_on < 80`).
+
+* **`SafeStrategy` + `SafetyFirstFallback`** (step 1.7, previsto): un *decorator* che avvolge la strategia. Se Analyze segnala un allarme critico, ignora la strategia interna e applica la modalità di emergenza della Spec §5.1:
     * CRAC al 100 %;
     * serrande chiuse se l'esterno è sfavorevole;
     * hum/dehum al 100 % vicino ai limiti;
@@ -505,9 +532,43 @@ I sotto-componenti, uno per package Python:
 
     Esce dall'emergenza solo dopo M cicli consecutivi senza allarmi, per evitare oscillazioni.
 
-**d) `execute/` — Dispatcher**
-* *Che cosa fa:* traduce la decisione astratta (`ControlPlan`) in messaggi concreti per ciascuno Slave. L'esecuzione fisica vera avviene negli Effector degli Slave: è l'Execute decentralizzato.
-* *Che cosa esegue:* confronta il piano con l'ultimo inviato e pubblica **solo i comandi cambiati** su `thermoshift/commands/...`. Questo riduce il traffico e rende misurabile la stabilità degli attuatori (KPI *Sensitivity*, Spec §7).
+**d) `execute/` — Dispatcher** ([dispatcher.py](../master-ap/src/master_ap/execute/dispatcher.py))
+* *Che cosa fa:* traduce la decisione astratta in messaggi concreti per ciascuno Slave, con i payload del contratto Effector della Spec §2.1. L'esecuzione fisica vera avviene negli Effector degli Slave: è l'Execute decentralizzato.
+* *Che cosa esegue:*
+  * confronta ogni comando con l'ultimo inviato (tolleranza 0.001) e pubblica **solo quelli cambiati** su `thermoshift/commands/...` con QoS 1;
+  * aggiunge i metadati `run_id`, `source: "master-ap"`, `seq` e `sim_time`;
+  * al primo ciclo e ogni 20 cicli fa un **resync** completo, per recuperare uno Slave riavviato.
+
+  Questo riduce il traffico e rende misurabile la stabilità degli attuatori (KPI *Sensitivity*, Spec §7). Un *test di contratto* verifica che i comandi del Master vengano accettati dagli Slave reali **senza correzioni**.
+
+**e) Registro delle decisioni (Adaptation Data Model).** A ogni decisione il Master pubblica su `thermoshift/adaptation/plan` un record piatto: `sim_time`, `cycle`, `strategy` (tag in InfluxDB), `emergency`, `decision_ms`, `n_commands`, tutti i comandi (`p_comp`, `v_crac`, `u_hum`, `u_dehum`, `a_fc`, `w_1..3`, `f_cpu_1..3`, `v_fan_1..3`) e `rationale` (le motivazioni). Telegraf lo salva nel bucket `adaptation` e Grafana lo mostra nella riga "Decisioni del Master".
+
+**Verifica.**
+* Unit test (46): `docker compose --profile test run --rm tests pytest master-ap -v`. Coprono:
+  * ogni regola della baseline, isteresi comprese;
+  * il ritmo sul tempo simulato;
+  * nessuna decisione con Knowledge assente o non aggiornata;
+  * il reset al cambio di run;
+  * l'invio dei soli comandi cambiati e il resync;
+  * il contratto Master ↔ Slave;
+  * la costruzione dell'istantanea e i dati mancanti;
+  * la validazione della configurazione, compreso un tentativo di iniezione Flux nel `RUN_ID`.
+* Integrazione, scenario `baseline` a 10× (circa 1350 s simulati):
+  * $T_{in}$ tra 20.0 e 24.0 °C;
+  * $RH_{in}$ tra 47 e 55.05 %;
+  * PUE tra 1.24 e 1.59, perché il free cooling è usato appieno nelle ore fresche.
+* **Anti-thrashing, il difetto trovato e corretto durante la verifica.** Nel primo run il comando delle serrande cambiava in **34 decisioni su 67**. La causa non era un'oscillazione aperta/chiusa: era l'apertura proporzionale che inseguiva il rumore di $T_{ext}$ (0.76 → 0.78 → 0.76 …). Con la banda morta di 0.1 sul comando:
+  * cambi delle serrande da **34 a 6**;
+  * comandi inviati da **67 a 42**;
+  * sicurezza e PUE invariati.
+
+  L'isteresi igrometrica delle serrande (2 punti) è stata aggiunta come **misura preventiva** richiesta dalla Spec §4.1. Nel run di prova non si è osservato chattering aperto/chiuso intorno al 55 %.
+* Integrazione, scenario `fan_fault` a 20× (guasto **silent** del rack 2 a 600 s). Anche senza diagnostica (che arriva nello step 1.6), la baseline contiene il guasto:
+  * vedendo il rack scaldarsi, riduce il suo peso di routing da 0.42 a 0.30 e porta il CRAC a 0.7–0.9;
+  * $T_{in,2}$ si stabilizza a circa **29 °C** (massimo 29.3 °C), contro i **41.9 °C senza controllore** dello step 1.4;
+  * **0 job scartati**.
+
+  Il rack guasto riceve però ancora il 30 % del carico: escluderlo è compito della diagnostica di coerenza dello step 1.6.
 
 ---
 
@@ -526,9 +587,10 @@ I sotto-componenti, uno per package Python:
   * `shared/thermoshift_core/tests`, 45 test;
   * `sim-datacenter/tests`, 61 test (44 dello step 1.2 + 17 su guasti, clock e disturbi dello step 1.4);
   * `sim-uncertainty/tests`, 30 test;
+  * `master-ap/tests`, 46 test;
   * `tests/test_infrastructure.py`, 7 test. Senza avviare lo stack, controllano che la configurazione resti coerente con il codice: l'instradamento topic → bucket di Telegraf coincide con `topics.BUCKET_ROUTING`; ogni topic di telemetria ha esattamente una regola di parsing; i bucket usati esistono; lo script di init ha fine riga LF; i pannelli Grafana usano la datasource provisionata; Telegraf e Grafana hanno lo stesso token di InfluxDB.
 
-  Totale attuale: **143 test**. Nei prossimi step si aggiungono i test di `master-ap/` e, nello step 1.7, il test di integrazione `tests/integration/test_iteration1.py`.
+  Totale attuale: **189 test**. Nello step 1.7 si aggiunge il test di integrazione `tests/integration/test_iteration1.py`.
 * **Codice sempre aggiornato senza ricostruire:** il repository è montato in `/workspace` e `PYTHONPATH` punta ai sorgenti montati, che hanno la precedenza sul pacchetto installato nell'immagine. L'immagine va ricostruita (`docker compose --profile test build tests`) solo quando cambiano le dipendenze nel `pyproject.toml`.
 * `THERMOSHIFT_PHYSICS_CONFIG=/workspace/config/physics.yaml`: i test usano lo stesso file di parametri dei servizi.
 * Grazie al profilo `test`, il servizio non parte con un normale `docker compose up`.
@@ -575,3 +637,4 @@ docker compose --profile test run --rm tests pytest tests/integration/test_itera
 | 1.2 | 2026-12-15 | **P3 deciso** (Spec §6.2: $\Delta t$ = 5 s simulati, `SIM_SPEEDUP`, `sim_time`). `sim-datacenter`: Plant thread-safe, 7 Slave (LB, Rack 1–3, CRAC, Free Cooling + contatore `facility`, nuovo topic `telemetry/facility` aggiunto alla Spec §2.2), Runner, `main.py` con cadenza su orologio monotono e arresto pulito su SIGTERM; servizio compose `sim-datacenter`. **Verifica:** 89/89 test (45 core + 44 sim). Integrazione: telemetria dei 7 touchpoint ricevuta; comando CRAC e ventola → $T_{in,2}$ da 23.83 a 20.57 °C; comando fuori range limitato, comandi malformati rifiutati senza effetti. |
 | 1.3 | 2026-12-15 | **P5 deciso** (Spec §2.2: Telegraf unico scrittore, instradamento topic → bucket, topic `analysis/*` e `adaptation/*`). `influxdb` 2.7.11 con setup automatico e script per i bucket `analysis`/`adaptation`; `telegraf` 1.32.3 con 3 input MQTT e instradamento per tag `bucket`; `grafana` 11.3.1 con datasource e dashboard provisionate (riga 1 della Spec §6.3); `topics.BUCKET_ROUTING`; `tests/test_infrastructure.py`, 7 controlli di coerenza tra codice e configurazione. **Verifica:** 96/96 test; bucket creati; dati di 5 measurement con tag `rack_id` e `run_id` in InfluxDB; datasource Grafana OK; le query dei 6 pannelli restituiscono le serie attese. |
 | 1.4 | 2026-12-15 | **P8 deciso** (Spec §6.2: guasti `reported`/`silent`, riparazione; disturbi sincronizzati sul clock simulato; bucket *ground truth* `simulation`, Spec §2.2). `sim-uncertainty`: profili (ciclo giornaliero, gradini, deriva, rumore deterministico da seed), scenari YAML con validazione rigorosa (`baseline`, `fan_fault`), iniettore guidato da `thermoshift/sim/clock`. `sim-datacenter`: integrità fisica e flag riportato separati, pubblicazione del clock, ricezione e validazione di disturbi e guasti. Telegraf: quarto input → bucket `simulation`. **Verifica:** 143/143 test. Un test sulla lisciatura della deriva aveva una soglia arbitraria: sostituita con autocorrelazione e limite analitico. Integrazione: guasto silent esattamente a t = 600 s, rack 2 oltre i 35 °C a t = 1200 s in assenza di controllo, ground truth in InfluxDB. |
+| 1.5 | 2026-12-15 | **P4 deciso** (Spec §3: il Master legge solo da InfluxDB; ritmo sul tempo simulato osservato; nessuna decisione con dati vecchi o incompleti). `master-ap`: Knowledge reader (istantanea + storico, costruzione pura e testata), Analyze segnaposto, Strategy Pattern (`ControlStrategy`, `Decision`, `build_strategy`), `ReactiveThresholdStrategy` senza stato configurata da `config/controller.yaml`, dispatcher dei soli comandi cambiati con resync periodico, registro delle decisioni su `adaptation/plan`; Telegraf: tag `strategy`; Grafana: riga "Decisioni del Master"; immagine `tests` con tutti i pacchetti. **Verifica:** 189/189 test. Difetto trovato dal vivo e corretto: le serrande cambiavano in 34 decisioni su 67 per il rumore di $T_{ext}$; con la banda morta 0.1 sul comando i cambi sono scesi a 6 e i comandi inviati da 67 a 42. `baseline`: $T_{in}$ ≤ 24.0 °C, $RH_{in}$ 47–55 %. `fan_fault` silent: $T_{in,2}$ massimo 29.3 °C (41.9 °C senza Master), 0 job scartati. |

@@ -193,6 +193,70 @@
           { "matcher": { "id": "byName", "options": "RH_ext" }, "properties": [ { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [10, 6] } }, { "id": "color", "value": { "mode": "fixed", "fixedColor": "#8F8F8F" } } ] }
         ]
       }
+    },
+    {
+      "type": "row",
+      "id": 200,
+      "title": "Decisioni del Master (Adaptation Data Model)",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 15 },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 21,
+      "title": "Attuatori CRAC e free cooling comandati",
+      "description": "Comandi decisi dal Master a ogni ciclo (bucket adaptation): compressore, ventilatori CRAC, serrande, umidificatore, deumidificatore.",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 9, "w": 8, "x": 0, "y": 16 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"adaptation\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"plan\" and r.run_id == \"${run_id}\")\n  |> filter(fn: (r) => r._field == \"p_comp\" or r._field == \"v_crac\" or r._field == \"a_fc\" or r._field == \"u_hum\" or r._field == \"u_dehum\")\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: r._field}))\n  |> group(columns: [\"_field\"])"
+        }
+      ],
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"] }, "tooltip": { "mode": "multi", "sort": "none" } },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 2, "custom": { "lineWidth": 2, "lineInterpolation": "stepAfter", "fillOpacity": 0, "showPoints": "never", "spanNulls": true }, "color": { "mode": "palette-classic" } },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 22,
+      "title": "Pesi di routing",
+      "description": "Ripartizione dei nuovi job tra i rack (somma = 1). Un peso a 0 indica un rack escluso (es. ventola guasta).",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 9, "w": 8, "x": 8, "y": 16 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"adaptation\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"plan\" and r.run_id == \"${run_id}\")\n  |> filter(fn: (r) => r._field == \"w_1\" or r._field == \"w_2\" or r._field == \"w_3\")\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: if r._field == \"w_1\" then \"rack 1\" else if r._field == \"w_2\" then \"rack 2\" else \"rack 3\"}))\n  |> group(columns: [\"_field\"])"
+        }
+      ],
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"] }, "tooltip": { "mode": "multi", "sort": "none" } },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 2, "custom": { "lineWidth": 2, "lineInterpolation": "stepAfter", "fillOpacity": 25, "stacking": { "mode": "normal" }, "showPoints": "never", "spanNulls": true }, "color": { "mode": "palette-classic" } },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 23,
+      "title": "Ventole dei rack comandate",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 9, "w": 8, "x": 16, "y": 16 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"adaptation\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"plan\" and r.run_id == \"${run_id}\")\n  |> filter(fn: (r) => r._field == \"v_fan_1\" or r._field == \"v_fan_2\" or r._field == \"v_fan_3\")\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: r._field}))\n  |> group(columns: [\"_field\"])"
+        }
+      ],
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"] }, "tooltip": { "mode": "multi", "sort": "none" } },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 2, "custom": { "lineWidth": 2, "lineInterpolation": "stepAfter", "fillOpacity": 0, "showPoints": "never", "spanNulls": true }, "color": { "mode": "palette-classic" } },
+        "overrides": []
+      }
     }
   ]
 }

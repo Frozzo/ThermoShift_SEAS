@@ -184,6 +184,13 @@ ThermoShift DC adotta un'architettura MAPE-K **External** organizzata secondo il
 
 La centralizzazione di *Analyze* e *Plan* gestisce il duplice accoppiamento fisico della sala: il calore generato sui tre rack condivide la capacità frigorifera del CRAC, mentre l'immissione di aria esterna tramite il *Free Cooling* altera simultaneamente sia $T_{in,i}$ sia $RH_{in}$, influenzando compressore, umidificatore e deumidificatore.
 
+**Accesso del Master alla Knowledge.** Il Master legge lo stato del Data Center **esclusivamente da InfluxDB** (bucket `telemetry`, filtrato per `run_id`), mai direttamente dai topic MQTT di telemetria. È la *Knowledge* condivisa del pattern MAPE-K: le sonde scrivono, tramite Telegraf (Sezione 2.2), e il Master legge. Per ogni ciclo di controllo il Master interroga la Knowledge e costruisce un'**istantanea** tipizzata con due parti: l'ultimo valore di ciascuna sonda e le finestre storiche recenti che servono ad *Analyze*.
+* **Ritmo delle decisioni sul tempo simulato.** Il Master interroga la Knowledge a intervalli brevi di tempo reale e prende una decisione solo quando il `sim_time` osservato è avanzato di almeno un **periodo di controllo** (in secondi simulati) rispetto alla decisione precedente. Così il comportamento non dipende da `SIM_SPEEDUP` (Sezione 6.2), e il Master conosce il tempo del mondo solo attraverso le sonde.
+* **Dati non aggiornati.** Se la telemetria più recente è più vecchia di una soglia, oppure manca una risorsa, il Master **non decide**. Gli Slave mantengono l'ultimo comando valido, una scelta più sicura che agire su informazioni obsolete.
+* **Costo:** circa un secondo di latenza di ingestione, trascurabile rispetto al periodo di controllo.
+
+Il bucket `simulation` (*ground truth*, Sezione 6.2) non viene mai letto dal Master.
+
 ### Riepilogo Proprietà Architetturali
 
 | Dimensione | Configurazione ThermoShift DC | Dettaglio Operativo |

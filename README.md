@@ -49,7 +49,7 @@ docker compose --profile test build tests               # solo se cambiano le di
 | `telegraf` | — | ✅ step 1.3 |
 | `grafana` | 3000 → http://localhost:3000 (vista senza login; admin: `admin` / `thermoshift`) | ✅ step 1.3 |
 | `tests` (profilo `test`) | — | ✅ step 1.1 |
-| `master-ap` | — | in arrivo (vedi roadmap) |
+| `master-ap` | — | ✅ step 1.5 (baseline reattiva; Analyze e fallback in arrivo) |
 
 Le credenziali sono **solo di sviluppo** e si cambiano in `.env`. Il token InfluxDB viene impostato solo al primo avvio: per cambiarlo serve `docker compose down -v`, che cancella i dati.
 
