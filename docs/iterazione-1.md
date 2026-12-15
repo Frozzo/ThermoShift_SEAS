@@ -29,7 +29,7 @@ Il *Planner* predittivo con utility function **non** fa parte di questa iterazio
 | 1.0 | Scheletro del repository + broker MQTT | ✅ completato e verificato |
 | 1.1 | Libreria condivisa `thermoshift_core` | ✅ completato e verificato (45 test) |
 | 1.2 | `sim-datacenter`: Plant e Slave | ✅ completato e verificato (44 test + integrazione MQTT) |
-| 1.3 | Knowledge: Telegraf → InfluxDB → Grafana | ⏳ da fare |
+| 1.3 | Knowledge: Telegraf → InfluxDB → Grafana | ✅ completato e verificato (7 test di coerenza + pipeline end-to-end) |
 | 1.4 | `sim-uncertainty`: disturbi e guasti | ⏳ da fare |
 | 1.5 | `master-ap`: loop MAPE e baseline reattiva | ⏳ da fare |
 | 1.6 | Analyze v1: trend, disaster horizon, diagnostica ventole | ⏳ da fare |
@@ -289,15 +289,22 @@ Tutti i payload sono **piatti**, senza liste né oggetti annidati, come richiest
 | | |
 | :--- | :--- |
 | **Ruolo MAPE-K** | Parte della **Knowledge**: trasferisce le osservazioni dal broker al database |
-| **Tecnologia** | Immagine ufficiale Telegraf, configurata da [../telegraf/telegraf.conf](../telegraf/telegraf.conf) |
-| **Stato** | ⏳ Step 1.3 |
+| **Tecnologia** | Immagine ufficiale `telegraf:1.32.3`, configurata da [../telegraf/telegraf.conf](../telegraf/telegraf.conf) (montato in sola lettura) |
+| **Stato** | ✅ Step 1.3 |
 
-**Che cosa fa.** Ascolta i topic MQTT e scrive ogni messaggio in InfluxDB, senza che gli Slave o il Master debbano conoscere il database. È l'unico "scrittore" della Knowledge: tutti i dati passano da qui.
+**Che cosa fa.** Ascolta i topic MQTT e scrive ogni messaggio in InfluxDB, senza che gli Slave o il Master debbano conoscere il database. Per la decisione **P5** è l'**unico scrittore** della Knowledge: tutti i dati passano da qui (Spec §2.2).
 
-**Che cosa esegue.** L'agente `telegraf` con:
-* input `mqtt_consumer` iscritto a `thermoshift/telemetry/#`, `events/#`, `alerts/#`, `analysis/#`, `adaptation/#`;
-* parser `json_v2`, che trasforma i campi del JSON in *fields* InfluxDB, e `topic_parsing`, che ricava dal topic i *tag* `resource` e `rack_id`;
-* output `influxdb_v2` che instrada verso il bucket corretto in base al topic. Scrive ogni secondo (`flush_interval = 1s`), così il Master legge dati freschi.
+**Che cosa esegue.** L'agente `telegraf`, che scrive su InfluxDB ogni secondo (`flush_interval = 1s`) così il Master legge dati freschi. È configurato con **tre input `mqtt_consumer`**, uno per livello della Knowledge. Ognuno aggiunge il tag statico `bucket`; l'output `influxdb_v2` usa quel tag per scegliere il bucket e poi lo elimina (`bucket_tag` + `exclude_bucket_tag`).
+
+| Input (client MQTT) | Topic | Bucket | Measurement (da `topic_parsing`) | Tag |
+| :--- | :--- | :--- | :--- | :--- |
+| `telegraf-telemetry` | `thermoshift/telemetry/#` | `telemetry` | ultimo livello del topic: `loadbalancer`, `crac`, `freecooling`, `facility`; per `telemetry/rack/{id}` il measurement è `rack` | `run_id`; per i rack anche `rack_id` (dal topic) |
+| `telegraf-analysis` | `thermoshift/events/#`, `alerts/#`, `analysis/#` | `analysis` | `symptoms`, `safety`, `metrics` | `run_id` |
+| `telegraf-adaptation` | `thermoshift/adaptation/#` | `adaptation` | `plan` | `run_id` |
+
+* **Parser `json_v2`:** ogni campo numerico del JSON diventa un *field* InfluxDB. `run_id` diventa un *tag*, così si possono filtrare e confrontare run diversi. `rack_id` e `resource` vengono scartati perché ripetono informazioni già presenti nel tag e nel measurement.
+* **Timestamp:** tempo reale di ingestione (decisione P3). Il tempo simulato è nel field `sim_time`.
+* **Niente tag `topic`** (`topic_tag = ""`): l'informazione è già in measurement e tag, e si evita di aumentare la cardinalità.
 
 ---
 
@@ -306,25 +313,36 @@ Tutti i payload sono **piatti**, senza liste né oggetti annidati, come richiest
 | | |
 | :--- | :--- |
 | **Ruolo MAPE-K** | **Knowledge** condivisa |
-| **Tecnologia** | `influxdb:2.7` (database *time-series*, linguaggio di query Flux) |
-| **Stato** | ⏳ Step 1.3 |
+| **Tecnologia** | `influxdb:2.7.11` (database *time-series*, linguaggio di query Flux) |
+| **Accesso (sviluppo)** | UI e API su `http://localhost:8086`, utente `admin` / password `thermoshift-dev`, org `thermoshift`, token `thermoshift-dev-token` (modificabili in `.env`) |
+| **Stato** | ✅ Step 1.3 |
 
 **Che cosa fa.** Conserva tutta la storia del sistema, organizzata nei tre livelli della Spec §2.2:
 
-| Bucket | Livello dati (Spec §2.2) | Chi ci scrive (via Telegraf) | Chi lo legge |
-| :--- | :--- | :--- | :--- |
-| `telemetry` | Measurements & Events | Slave | Master, Grafana |
-| `analysis` | Metrics & Scores | Master (Analyze) | Master, Grafana |
-| `adaptation` | Adaptation Data Model | Master (Plan) | Master (memoria del ciclo precedente), Grafana |
+| Bucket | Livello dati (Spec §2.2) | Chi ci scrive (sempre via Telegraf) | Chi lo legge | Measurement |
+| :--- | :--- | :--- | :--- | :--- |
+| `telemetry` | Measurements & Events | Slave | Master, Grafana | `rack` (tag `rack_id`), `crac`, `freecooling`, `loadbalancer`, `facility` |
+| `analysis` | Metrics & Scores (+ sintomi e allarmi) | Master (Analyze) | Master, Grafana | `metrics`, `symptoms`, `safety` (dallo step 1.6) |
+| `adaptation` | Adaptation Data Model | Master (Plan) | Master (memoria del ciclo precedente), Grafana | `plan` (dallo step 1.5) |
+
+Tutti i bucket hanno retention infinita: i run vanno conservati per i benchmark (Sezione 7 della Spec).
 
 **Che cosa esegue.**
 * Il server `influxd` sulla porta **8086**, con interfaccia web e API.
-* Al primo avvio:
-  * il setup automatico (`DOCKER_INFLUXDB_INIT_*`) crea organizzazione, utente, token e bucket `telemetry`;
-  * lo script in `influxdb/init/` crea `analysis` e `adaptation`.
-* I dati sono su un volume Docker, quindi sopravvivono ai riavvii.
+* **Al primo avvio** (volume vuoto):
+  * il setup automatico (`DOCKER_INFLUXDB_INIT_*`) crea organizzazione, utente, token admin e bucket `telemetry`;
+  * lo script [../influxdb/init/01-create-buckets.sh](../influxdb/init/01-create-buckets.sh) crea `analysis` e `adaptation`.
 
-**Verifica.** UI su `http://localhost:8086`, *Data Explorer*: il bucket `telemetry` contiene il measurement `rack` con tag `rack_id=1..3`.
+  Ai riavvii successivi nulla viene ricreato. Per ripartire da zero: `docker compose down -v`, che **cancella i dati**.
+* I dati stanno nei volumi Docker `influxdb-data` e `influxdb-config`, quindi sopravvivono ai riavvii.
+* **Healthcheck** `influx ping`: Telegraf e Grafana partono solo quando il database risponde.
+
+**Verifica.**
+* UI su `http://localhost:8086` → *Data Explorer*, oppure da riga di comando:
+  ```powershell
+  docker compose exec influxdb influx bucket list --org thermoshift --token thermoshift-dev-token
+  ```
+* Risultato osservato: i 3 bucket esistono. Nel bucket `telemetry` ci sono i measurement `crac`, `facility`, `freecooling`, `loadbalancer` e `rack` con `rack_id` = 1, 2, 3, tutti con `run_id=dev` e un punto ogni 5 s (un passo simulato).
 
 ---
 
@@ -333,18 +351,36 @@ Tutti i payload sono **piatti**, senza liste né oggetti annidati, come richiest
 | | |
 | :--- | :--- |
 | **Ruolo MAPE-K** | Osservabilità per l'operatore umano (non fa parte del loop) |
-| **Tecnologia** | Immagine ufficiale Grafana, con provisioning da `grafana/provisioning/` e `grafana/dashboards/` |
-| **Stato** | ⏳ Step 1.3 (primo pannello), completato nello Step 2.8 |
+| **Tecnologia** | `grafana/grafana:11.3.1`, con provisioning da [../grafana/provisioning/](../grafana/provisioning/) e dashboard JSON in [../grafana/dashboards/](../grafana/dashboards/) |
+| **Accesso (sviluppo)** | `http://localhost:3000`: visibile **senza login** in sola lettura; amministrazione con `admin` / `thermoshift` |
+| **Stato** | ✅ Step 1.3 (pannello 1); completato nello step 2.8 |
 
-**Che cosa fa.** Mostra in tempo reale l'andamento del sistema leggendo InfluxDB. In questa iterazione c'è il **pannello termo-igrometrico** (Spec §6.3, punto 1):
-* $T_{in,1..3}$ e $T_{ext}$ con la soglia a 35 °C;
-* $RH_{in}$ e $RH_{ext}$ con la banda morta 40–55 % e i limiti 20/80 %.
+**Che cosa fa.** Mostra in tempo reale l'andamento del sistema leggendo InfluxDB. La dashboard **"ThermoShift DC"** (cartella *ThermoShift DC*, impostata come home) contiene, in questa fase, la riga **"1 · Termo-igrometrico e soglie di sicurezza"** (Spec §6.3, punto 1):
 
-A questo si aggiungono i comandi del Master e gli eventi di emergenza.
+| Pannello | Contenuto | Soglie visualizzate |
+| :--- | :--- | :--- |
+| *T_in massima* (stat) | la più alta tra le $T_{in,i}$ correnti | verde < 30 °C, arancio 30–35 °C, rosso ≥ 35 °C |
+| *RH_in sala* (stat) | $RH_{in}$ corrente | verde nella banda morta 40–55 %, arancio 20–40 % e 55–80 %, rosso fuori da 20–80 % |
+| *Potenza totale* (stat) | $P_{tot}$ dal contatore `facility` | — |
+| *PUE istantaneo* (stat) | PUE dal contatore `facility` | verde < 1.6, arancio 1.6–2.0, rosso ≥ 2.0 |
+| *Temperature di ingresso rack e temperatura esterna* | $T_{in,1..3}$ (linee continue), $T_{ext}$ (tratteggiata) | linea e area rossa sopra **35 °C** (Hard Goal 1) |
+| *Umidità relativa interna ed esterna* | $RH_{in}$, $RH_{ext}$ (tratteggiata) | fascia verde **40–55 %** (banda morta), fasce rosse **< 20 %** e **> 80 %** |
+
+La variabile **Run** in alto (`run_id`, letta dai tag di InfluxDB) filtra tutti i pannelli. Servirà per confrontare run diversi nell'Iterazione 3. La dashboard si aggiorna ogni 5 s. Nei prossimi step arrivano i comandi del Master (1.5) e gli eventi di emergenza (1.7).
 
 **Che cosa esegue.**
 * Il server Grafana sulla porta **3000**.
-* All'avvio carica automaticamente datasource e dashboard dai file versionati nel repository (*provisioning as code*): nessuna configurazione manuale.
+* All'avvio carica automaticamente dai file versionati nel repository (*provisioning as code*: nessuna configurazione manuale):
+  * la **datasource** `InfluxDB ThermoShift` (uid `influxdb-thermoshift`, linguaggio Flux, token da variabile d'ambiente);
+  * la **dashboard**, ricaricata ogni 30 s dal file JSON.
+* Le modifiche fatte dalla UI non vengono salvate (`allowUiUpdates: false`): **la fonte di verità è il JSON** nel repository, così la dashboard è versionata insieme al codice.
+
+**Verifica.**
+* `http://localhost:3000` → la home mostra la dashboard con le curve che si aggiornano.
+* Risultato osservato via API:
+  * `/api/health` → `database: ok`;
+  * health della datasource → *"datasource is working. 5 buckets found"*;
+  * tutte le query dei 6 pannelli restituiscono le serie attese (`T_in rack 1..3`, `T_ext`, `RH_in`, `RH_ext`, `P_tot`, `PUE`) senza errori.
 
 ---
 
@@ -421,7 +457,12 @@ I sotto-componenti, uno per package Python:
 **Che cosa fa.** Esegue i test automatici in un ambiente identico a quello dei container, senza bisogno di Python sulla macchina host.
 
 **Che cosa esegue.**
-* `docker compose --profile test run --rm tests` lancia `pytest` sui percorsi elencati in `pytest.ini`. Oggi sono i test di `shared/thermoshift_core`; negli step successivi si aggiungono quelli di `sim-datacenter/`, `sim-uncertainty/`, `master-ap/` e, nello step 1.7, il test di integrazione `tests/integration/test_iteration1.py`.
+* `docker compose --profile test run --rm tests` lancia `pytest` sui percorsi elencati in `pytest.ini`:
+  * `shared/thermoshift_core/tests`, 45 test;
+  * `sim-datacenter/tests`, 44 test;
+  * `tests/test_infrastructure.py`, 7 test. Senza avviare lo stack, controllano che la configurazione resti coerente con il codice: l'instradamento topic → bucket di Telegraf coincide con `topics.BUCKET_ROUTING`; ogni topic di telemetria ha esattamente una regola di parsing; i bucket usati esistono; lo script di init ha fine riga LF; i pannelli Grafana usano la datasource provisionata; Telegraf e Grafana hanno lo stesso token di InfluxDB.
+
+  Nei prossimi step si aggiungono i test di `sim-uncertainty/` e `master-ap/` e, nello step 1.7, il test di integrazione `tests/integration/test_iteration1.py`.
 * **Codice sempre aggiornato senza ricostruire:** il repository è montato in `/workspace` e `PYTHONPATH` punta ai sorgenti montati, che hanno la precedenza sul pacchetto installato nell'immagine. L'immagine va ricostruita (`docker compose --profile test build tests`) solo quando cambiano le dipendenze nel `pyproject.toml`.
 * `THERMOSHIFT_PHYSICS_CONFIG=/workspace/config/physics.yaml`: i test usano lo stesso file di parametri dei servizi.
 * Grazie al profilo `test`, il servizio non parte con un normale `docker compose up`.
@@ -466,3 +507,4 @@ docker compose --profile test run --rm tests pytest tests/integration/test_itera
 | 1.0 | 2026-12-15 | Scheletro del repository, `docker-compose.yml` con `mosquitto`, configurazione broker, `.env.example`, `.gitignore`, `.gitattributes`. Spec aggiornata con P1, P2, P9 (limite di mandata su CRAC e ventola, interblocco igrostatico, grandezze derivate). **Verifica:** Docker 29.10.1 + Compose v5.8.1; `mosquitto` *healthy* in ~10 s; messaggio `thermoshift/test hello` ricevuto dal subscriber. |
 | 1.1 | 2026-12-15 | Libreria `thermoshift_core` (models, params, workload, power, physics, topics, messaging), `config/physics.yaml` calibrato, servizio compose `tests` (profilo `test`), `pytest.ini`, `.dockerignore`. **Verifica:** 45/45 test superati. Due difetti emersi dai test e corretti nel codice: (1) `sanitized()` ora conserva le proporzioni dei pesi di routing; (2) la coda è limitata a ≥ 0 per evitare residui negativi da arrotondamento. Nota ambiente: durante la prima build `containerd` di Docker Desktop si è chiuso con un *bus error*; dopo un riavvio pulito (`wsl --shutdown`) la build è andata a buon fine. |
 | 1.2 | 2026-12-15 | **P3 deciso** (Spec §6.2: $\Delta t$ = 5 s simulati, `SIM_SPEEDUP`, `sim_time`). `sim-datacenter`: Plant thread-safe, 7 Slave (LB, Rack 1–3, CRAC, Free Cooling + contatore `facility`, nuovo topic `telemetry/facility` aggiunto alla Spec §2.2), Runner, `main.py` con cadenza su orologio monotono e arresto pulito su SIGTERM; servizio compose `sim-datacenter`. **Verifica:** 89/89 test (45 core + 44 sim). Integrazione: telemetria dei 7 touchpoint ricevuta; comando CRAC e ventola → $T_{in,2}$ da 23.83 a 20.57 °C; comando fuori range limitato, comandi malformati rifiutati senza effetti. |
+| 1.3 | 2026-12-15 | **P5 deciso** (Spec §2.2: Telegraf unico scrittore, instradamento topic → bucket, topic `analysis/*` e `adaptation/*`). `influxdb` 2.7.11 con setup automatico e script per i bucket `analysis`/`adaptation`; `telegraf` 1.32.3 con 3 input MQTT e instradamento per tag `bucket`; `grafana` 11.3.1 con datasource e dashboard provisionate (riga 1 della Spec §6.3); `topics.BUCKET_ROUTING`; `tests/test_infrastructure.py`, 7 controlli di coerenza tra codice e configurazione. **Verifica:** 96/96 test; bucket creati; dati di 5 measurement con tag `rack_id` e `run_id` in InfluxDB; datasource Grafana OK; le query dei 6 pannelli restituiscono le serie attese. |

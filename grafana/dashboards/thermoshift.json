@@ -1,0 +1,198 @@
+{
+  "uid": "thermoshift-dc",
+  "title": "ThermoShift DC",
+  "description": "Dashboard di osservabilità ThermoShift DC (Spec §6.3). Step 1.3: pannello 1 termo-igrometrico.",
+  "tags": ["thermoshift", "mape-k"],
+  "timezone": "browser",
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "5s",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": { "from": "now-30m", "to": "now" },
+  "timepicker": { "refresh_intervals": ["5s", "10s", "30s", "1m", "5m"] },
+  "templating": {
+    "list": [
+      {
+        "name": "run_id",
+        "label": "Run",
+        "type": "query",
+        "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"telemetry\", tag: \"run_id\")",
+        "definition": "schema.tagValues(bucket: \"telemetry\", tag: \"run_id\")",
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": false,
+        "multi": false,
+        "current": { "text": "dev", "value": "dev" },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "row",
+      "id": 100,
+      "title": "1 · Termo-igrometrico e soglie di sicurezza",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "id": 11,
+      "title": "T_in massima",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 1 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: -1m)\n  |> filter(fn: (r) => r._measurement == \"rack\" and r._field == \"t_in\" and r.run_id == \"${run_id}\")\n  |> last()\n  |> group()\n  |> max()\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"T_in max\"}))"
+        }
+      ],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "background", "graphMode": "none", "textMode": "value" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 30 }, { "color": "red", "value": 35 } ] }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "id": 12,
+      "title": "RH_in sala",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 1 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: -1m)\n  |> filter(fn: (r) => r._measurement == \"crac\" and r._field == \"rh_in\" and r.run_id == \"${run_id}\")\n  |> last()\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"RH_in\"}))"
+        }
+      ],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "background", "graphMode": "none", "textMode": "value" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "humidity",
+          "decimals": 1,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "red", "value": null }, { "color": "orange", "value": 20 }, { "color": "green", "value": 40 }, { "color": "orange", "value": 55 }, { "color": "red", "value": 80 } ] }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "stat",
+      "id": 13,
+      "title": "Potenza totale",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 1 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: -1m)\n  |> filter(fn: (r) => r._measurement == \"facility\" and r._field == \"p_tot_kw\" and r.run_id == \"${run_id}\")\n  |> last()\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"P_tot\"}))"
+        }
+      ],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "textMode": "value" },
+      "fieldConfig": { "defaults": { "unit": "kwatt", "decimals": 2, "color": { "mode": "fixed", "fixedColor": "blue" } }, "overrides": [] }
+    },
+    {
+      "type": "stat",
+      "id": 14,
+      "title": "PUE istantaneo",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 1 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: -1m)\n  |> filter(fn: (r) => r._measurement == \"facility\" and r._field == \"pue\" and r.run_id == \"${run_id}\")\n  |> last()\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"PUE\"}))"
+        }
+      ],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "textMode": "value" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 3,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 1.6 }, { "color": "red", "value": 2.0 } ] }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 1,
+      "title": "Temperature di ingresso rack e temperatura esterna",
+      "description": "T_in dei 3 rack e T_ext. Linea e area rossa: soglia critica di thermal throttling 35 °C (Hard Goal 1).",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 10, "w": 12, "x": 0, "y": 5 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"rack\" and r._field == \"t_in\" and r.run_id == \"${run_id}\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"T_in rack \" + r.rack_id}))\n  |> group(columns: [\"_field\"])"
+        },
+        {
+          "refId": "B",
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"freecooling\" and r._field == \"t_ext\" and r.run_id == \"${run_id}\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"T_ext\"}))\n  |> group(columns: [\"_field\"])"
+        }
+      ],
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 2,
+          "min": 10,
+          "max": 40,
+          "custom": { "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": true, "thresholdsStyle": { "mode": "line+area" } },
+          "color": { "mode": "palette-classic" },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "transparent", "value": null }, { "color": "rgba(242, 73, 92, 0.18)", "value": 35 } ] }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "T_ext" }, "properties": [ { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [10, 6] } }, { "id": "color", "value": { "mode": "fixed", "fixedColor": "#8F8F8F" } } ] }
+        ]
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 2,
+      "title": "Umidità relativa interna ed esterna",
+      "description": "RH_in (sala) e RH_ext. Verde: banda morta 40–55 %. Rosso: zone critiche sotto il 20 % (scariche elettrostatiche) e sopra l'80 % (condensa).",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 10, "w": 12, "x": 12, "y": 5 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"crac\" and r._field == \"rh_in\" and r.run_id == \"${run_id}\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"RH_in\"}))\n  |> group(columns: [\"_field\"])"
+        },
+        {
+          "refId": "B",
+          "query": "from(bucket: \"telemetry\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"freecooling\" and r._field == \"rh_ext\" and r.run_id == \"${run_id}\")\n  |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"RH_ext\"}))\n  |> group(columns: [\"_field\"])"
+        }
+      ],
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "min", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "humidity",
+          "decimals": 1,
+          "min": 0,
+          "max": 100,
+          "custom": { "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": true, "thresholdsStyle": { "mode": "line+area" } },
+          "color": { "mode": "palette-classic" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "rgba(242, 73, 92, 0.18)", "value": null },
+              { "color": "transparent", "value": 20 },
+              { "color": "rgba(115, 191, 105, 0.18)", "value": 40 },
+              { "color": "transparent", "value": 55 },
+              { "color": "rgba(242, 73, 92, 0.18)", "value": 80 }
+            ]
+          }
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "RH_ext" }, "properties": [ { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [10, 6] } }, { "id": "color", "value": { "mode": "fixed", "fixedColor": "#8F8F8F" } } ] }
+        ]
+      }
+    }
+  ]
+}

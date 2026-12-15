@@ -24,13 +24,27 @@ COMMANDS_CRAC = f"{ROOT}/commands/crac"
 COMMANDS_FREECOOLING = f"{ROOT}/commands/freecooling"
 _COMMANDS_RACK = f"{ROOT}/commands/rack/{{rack_id}}"
 
-# --- Analyze -> Plan / Knowledge ---------------------------------------------
+# --- Analyze -> Plan / Knowledge (bucket "analysis") --------------------------
+EVENTS_ALL = f"{ROOT}/events/#"
+ALERTS_ALL = f"{ROOT}/alerts/#"
+ANALYSIS_ALL = f"{ROOT}/analysis/#"
 EVENTS_SYMPTOMS = f"{ROOT}/events/symptoms"
 ALERTS_SAFETY = f"{ROOT}/alerts/safety"
 ANALYSIS_METRICS = f"{ROOT}/analysis/metrics"
 
-# --- Plan -> Knowledge (Adaptation Data Model) -------------------------------
+# --- Plan -> Knowledge (Adaptation Data Model, bucket "adaptation") -----------
+ADAPTATION_ALL = f"{ROOT}/adaptation/#"
 ADAPTATION_PLAN = f"{ROOT}/adaptation/plan"
+
+# --- Knowledge routing (P5): Telegraf is the only writer of InfluxDB ---------
+# topic filter -> InfluxDB bucket (Spec §2.2). Checked against telegraf.conf by tests.
+BUCKET_ROUTING = {
+    TELEMETRY_ALL: "telemetry",
+    EVENTS_ALL: "analysis",
+    ALERTS_ALL: "analysis",
+    ANALYSIS_ALL: "analysis",
+    ADAPTATION_ALL: "adaptation",
+}
 
 # --- Simulation-internal topics (the Master must NOT subscribe to these) -----
 SIM_DISTURBANCES = f"{ROOT}/sim/disturbances"

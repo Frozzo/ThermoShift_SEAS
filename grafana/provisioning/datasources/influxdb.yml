@@ -1,0 +1,18 @@
+# Datasource InfluxDB 2.x (linguaggio Flux), creata automaticamente all'avvio di Grafana.
+# Le variabili $INFLUX_* arrivano dal docker-compose.yml.
+apiVersion: 1
+
+datasources:
+  - name: InfluxDB ThermoShift
+    uid: influxdb-thermoshift          # riferito dai pannelli delle dashboard
+    type: influxdb
+    access: proxy
+    url: $INFLUX_URL
+    isDefault: true
+    editable: false
+    jsonData:
+      version: Flux
+      organization: $INFLUX_ORG
+      defaultBucket: telemetry
+    secureJsonData:
+      token: $INFLUX_TOKEN

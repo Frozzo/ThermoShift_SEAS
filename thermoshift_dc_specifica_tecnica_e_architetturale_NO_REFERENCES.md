@@ -147,12 +147,29 @@ Gli Slave locali incapsulano le operazioni di lettura (*Probe*) e scrittura (*Ef
 Ogni touchpoint pubblica e riceve messaggi su Eclipse Mosquitto secondo la seguente gerarchia di topic:
 * **Telemetrie (Slave $\to$ Monitor/Knowledge):** `thermoshift/telemetry/loadbalancer`, `thermoshift/telemetry/rack/{id}`, `thermoshift/telemetry/crac`, `thermoshift/telemetry/freecooling`, `thermoshift/telemetry/facility`. L'ultimo è il contatore energetico di sala, una sonda di sola lettura senza attuatori: pubblica $P_{IT}$, $P_{cool}$, $P_{tot}$ e PUE (Sezione 1.3), grandezze che non appartengono a una singola risorsa;
 * **Sintomi e Allarmi (Analyze $\to$ Plan):** `thermoshift/events/symptoms`, `thermoshift/alerts/safety`;
-* **Comandi di Attuazione (Execute $\to$ Slave):** `thermoshift/commands/loadbalancer`, `thermoshift/commands/rack/{id}`, `thermoshift/commands/crac`, `thermoshift/commands/freecooling`.
+* **Comandi di Attuazione (Execute $\to$ Slave):** `thermoshift/commands/loadbalancer`, `thermoshift/commands/rack/{id}`, `thermoshift/commands/crac`, `thermoshift/commands/freecooling`;
+* **Metriche derivate (Analyze $\to$ Knowledge):** `thermoshift/analysis/metrics`, con le caratteristiche indotte della Sezione 4.2;
+* **Decisioni di adattamento (Plan $\to$ Knowledge):** `thermoshift/adaptation/plan`, con il piano scelto, la strategia, il punteggio e il flag di emergenza.
 
-All'interno della *Knowledge* condivisa, i dati sono organizzati in tre livelli logici:
-1. **Measurements & Events Data Model:** serie temporali grezze raccolte dalle sonde (`Resource`, `Probe`, `Time`, `Value`), memorizzate in InfluxDB;
-2. **Metrics & Scores Data Model:** indicatori derivati dalla fase *Analyze* (velocità di riscaldamento, *disaster horizon*, PUE istantaneo, punteggi normalizzati);
-3. **Adaptation Data Model:** storico dei piani valutati, delle azioni inviate agli attuatori e dei relativi esiti, necessario per calcolare il termine di stabilità e prevenire oscillazioni.
+All'interno della *Knowledge* condivisa, i dati sono organizzati in tre livelli logici, ciascuno in un bucket InfluxDB dedicato:
+1. **Measurements & Events Data Model** (bucket `telemetry`): serie temporali grezze raccolte dalle sonde (`Resource`, `Probe`, `Time`, `Value`);
+2. **Metrics & Scores Data Model** (bucket `analysis`): indicatori derivati dalla fase *Analyze* (velocità di riscaldamento, *disaster horizon*, PUE istantaneo, punteggi normalizzati), insieme a sintomi e allarmi;
+3. **Adaptation Data Model** (bucket `adaptation`): storico dei piani valutati, delle azioni inviate agli attuatori e dei relativi esiti, necessario per calcolare il termine di stabilità e prevenire oscillazioni.
+
+**Percorso unico di scrittura.** Nessun componente scrive direttamente in InfluxDB. Slave e Master **pubblicano su MQTT**, e **Telegraf** è l'unico scrittore della *Knowledge*: instrada ogni topic verso il bucket del livello corrispondente.
+
+| Topic | Bucket |
+| :--- | :--- |
+| `telemetry/#` | `telemetry` |
+| `events/#`, `alerts/#`, `analysis/#` | `analysis` |
+| `adaptation/#` | `adaptation` |
+
+Il Master usa InfluxDB **solo in lettura**. Questa scelta comporta tre vantaggi:
+* tutti i componenti scrivono nello stesso modo e nessuno, a parte Telegraf, dipende dalle credenziali o dal formato del database;
+* metriche e decisioni restano osservabili sul broker in tempo reale, anche da strumenti esterni come `mosquitto_sub`;
+* sostituire o aggiungere un consumatore delle decisioni (un logger, un secondo Master) non richiede modifiche al Master.
+
+Il prezzo è una latenza di ingestione di circa un secondo (intervallo di scrittura di Telegraf), trascurabile rispetto al periodo di controllo.
 
 ---
 

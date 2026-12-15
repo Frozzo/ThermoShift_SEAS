@@ -41,6 +41,75 @@ services:
       - ./config:/app/config:ro
     restart: unless-stopped
 
+  # Knowledge Base: database time-series (Spec §2.2, §6.1, step 1.3)
+  influxdb:
+    image: influxdb:2.7.11
+    ports:
+      - "${INFLUXDB_PORT:-8086}:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUXDB_ADMIN_USER:-admin}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUXDB_ADMIN_PASSWORD:-thermoshift-dev}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUXDB_ORG:-thermoshift}
+      DOCKER_INFLUXDB_INIT_BUCKET: telemetry
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUXDB_TOKEN:-thermoshift-dev-token}
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
+      - influxdb-config:/etc/influxdb2
+      # crea i bucket "analysis" e "adaptation" al primo avvio
+      - ./influxdb/init:/docker-entrypoint-initdb.d:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Ingestion pipeline: unico scrittore della Knowledge, MQTT -> InfluxDB (P5)
+  telegraf:
+    image: telegraf:1.32.3
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+      influxdb:
+        condition: service_healthy
+    environment:
+      MQTT_URL: tcp://mosquitto:1883
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_TOKEN: ${INFLUXDB_TOKEN:-thermoshift-dev-token}
+      INFLUX_ORG: ${INFLUXDB_ORG:-thermoshift}
+    volumes:
+      - ./telegraf/telegraf.conf:/etc/telegraf/telegraf.conf:ro
+    restart: unless-stopped
+
+  # Dashboard di osservabilità (Spec §6.3), provisioning as code
+  grafana:
+    image: grafana/grafana:11.3.1
+    depends_on:
+      influxdb:
+        condition: service_healthy
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    environment:
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_TOKEN: ${INFLUXDB_TOKEN:-thermoshift-dev-token}
+      INFLUX_ORG: ${INFLUXDB_ORG:-thermoshift}
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-thermoshift}
+      # sola lettura senza login (ambiente di sviluppo): comodo per tenere la dashboard aperta
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/thermoshift.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    restart: unless-stopped
+
   # Test automatici (pytest) — non parte con `docker compose up`, solo con il profilo `test`:
   #   docker compose --profile test run --rm tests
   tests:
@@ -55,3 +124,8 @@ services:
       # i sorgenti montati hanno precedenza sul pacchetto installato nell'immagine
       PYTHONPATH: /workspace/shared/thermoshift_core/src:/workspace/sim-datacenter/src
       THERMOSHIFT_PHYSICS_CONFIG: /workspace/config/physics.yaml
+
+volumes:
+  influxdb-data:
+  influxdb-config:
+  grafana-data:

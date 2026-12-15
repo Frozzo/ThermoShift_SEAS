@@ -1,0 +1,12 @@
+# Carica automaticamente le dashboard JSON versionate in grafana/dashboards/
+apiVersion: 1
+
+providers:
+  - name: ThermoShift
+    folder: ThermoShift DC
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false             # la fonte di verità è il JSON nel repository
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

@@ -44,8 +44,13 @@ docker compose --profile test build tests               # solo se cambiano le di
 | :--- | :--- | :--- |
 | `mosquitto` | 1883 | ✅ step 1.0 |
 | `sim-datacenter` | — | ✅ step 1.2 |
+| `influxdb` | 8086 → http://localhost:8086 (`admin` / `thermoshift-dev`) | ✅ step 1.3 |
+| `telegraf` | — | ✅ step 1.3 |
+| `grafana` | 3000 → http://localhost:3000 (vista senza login; admin: `admin` / `thermoshift`) | ✅ step 1.3 |
 | `tests` (profilo `test`) | — | ✅ step 1.1 |
-| `sim-uncertainty`, `master-ap`, `telegraf`, `influxdb`, `grafana` | — | in arrivo (vedi roadmap) |
+| `sim-uncertainty`, `master-ap` | — | in arrivo (vedi roadmap) |
+
+Le credenziali sono **solo di sviluppo** e si cambiano in `.env`. Il token InfluxDB viene impostato solo al primo avvio: per cambiarlo serve `docker compose down -v`, che cancella i dati.
 
 Per accelerare la simulazione (es. 10× il tempo reale): `$env:SIM_SPEEDUP="10"; docker compose up -d sim-datacenter`.
 
