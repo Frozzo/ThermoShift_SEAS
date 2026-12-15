@@ -28,7 +28,7 @@ Il *Planner* predittivo con utility function **non** fa parte di questa iterazio
 | :--- | :--- | :--- |
 | 1.0 | Scheletro del repository + broker MQTT | ✅ completato e verificato |
 | 1.1 | Libreria condivisa `thermoshift_core` | ✅ completato e verificato (45 test) |
-| 1.2 | `sim-datacenter`: Plant e Slave | ⏳ da fare |
+| 1.2 | `sim-datacenter`: Plant e Slave | ✅ completato e verificato (44 test + integrazione MQTT) |
 | 1.3 | Knowledge: Telegraf → InfluxDB → Grafana | ⏳ da fare |
 | 1.4 | `sim-uncertainty`: disturbi e guasti | ⏳ da fare |
 | 1.5 | `master-ap`: loop MAPE e baseline reattiva | ⏳ da fare |
@@ -107,6 +107,7 @@ Per ogni componente sono indicati: **ruolo MAPE-K**, **che cosa fa**, **che cosa
 | `thermoshift/telemetry/rack/{1,2,3}` | Slave → Knowledge | $T_{in}$, $T_{out}$, CPU, $Q_i$, RPM, $F_{ok}$, $f_{cpu}$, $v_{fan}$, kW | 1.2 |
 | `thermoshift/telemetry/crac` | Slave → Knowledge | kW, $T_{mandata}$, $RH_{in}$, stato attuatori | 1.2 |
 | `thermoshift/telemetry/freecooling` | Slave → Knowledge | $T_{ext}$, $RH_{ext}$, apertura serrande | 1.2 |
+| `thermoshift/telemetry/facility` | Contatore di sala → Knowledge | $P_{IT}$, $P_{cool}$, $P_{tot}$, PUE (estensione della Spec §2.2) | 1.2 |
 | `thermoshift/commands/{loadbalancer, rack/{id}, crac, freecooling}` | Master → Slave | comandi di attuazione (JSON) | 1.2 / 1.5 |
 | `thermoshift/events/symptoms` | Analyze → Plan / Knowledge | sintomi (es. `THERMAL_RISE`, `FAN_ANOMALY`) | 1.6 |
 | `thermoshift/alerts/safety` | Analyze → Plan / Knowledge | allarmi critici | 1.6 |
@@ -187,38 +188,77 @@ docker compose --profile test run --rm tests pytest -v -k hygro   # solo i test 
 | | |
 | :--- | :--- |
 | **Ruolo MAPE-K** | **Managed System** (Plant) + **Monitor** ed **Execute** decentralizzati (Slave) |
-| **Tecnologia** | Container Python 3.12 con `thermoshift_core` e `paho-mqtt` |
-| **Stato** | ⏳ Step 1.2 |
+| **Tecnologia** | Container `python:3.12-slim` ([../sim-datacenter/Dockerfile](../sim-datacenter/Dockerfile)), pacchetto `sim_datacenter` + `thermoshift_core`, eseguito come utente non privilegiato |
+| **Configurazione** | variabili d'ambiente (`RUN_ID`, `SIM_SPEEDUP`, `SIM_LAMBDA_IN`, `SIM_T_EXT`, `SIM_RH_EXT`, `LOG_LEVEL`, vedi [../.env.example](../.env.example)) + `config/physics.yaml` montato in sola lettura |
+| **Stato** | ✅ Step 1.2 (44 unit test + verifica di integrazione su MQTT) |
 
-**Che cosa fa.** Simula fisicamente il Data Center ed espone, per ciascuna risorsa, un componente Slave che la osserva e la comanda. Contiene due livelli distinti:
+**Che cosa fa.** Simula fisicamente il Data Center ed espone, per ciascuna risorsa, un componente Slave che la osserva e la comanda. È organizzato su tre livelli, ognuno con un solo compito:
 
-1. **Plant** (`plant.py`): lo "stato del mondo" (`PlantState`) con temperature, umidità, code, stato delle ventole e attuatori correnti. Non comunica con l'esterno.
-2. **Slave** (`slaves/`): sei oggetti, uno per risorsa gestita, che fanno da interfaccia tra il Plant e MQTT.
-
-| Slave | Probe (Monitor) → pubblica | Effector (Execute) ← riceve |
+| Livello | File | Compito |
 | :--- | :--- | :--- |
-| `LoadBalancerSlave` | `getWorkloadMetrics()` → `telemetry/loadbalancer` | `setRoutingWeights(w1,w2,w3)` (migrazioni nell'Iterazione 2) |
-| `RackSlave` ×3 | `getRackTelemetry(id)` → `telemetry/rack/{id}` | `setRackControls(id, f_cpu, v_fan)` |
-| `CracSlave` | `getCracStatus()` → `telemetry/crac` | `setCracActuators(p_comp, v_crac, u_hum, u_dehum)` |
-| `FreeCoolingSlave` | `getOutdoorEnvironment()` → `telemetry/freecooling` | `setFreeCoolingDamper(a_fc)` |
+| **Plant** | [plant.py](../sim-datacenter/src/sim_datacenter/plant.py) | Custodisce lo "stato del mondo" (temperature, umidità, code, ventole, attuatori correnti, disturbi) e lo fa avanzare chiamando `thermoshift_core.step()`. **Non conosce MQTT.** È protetto da un lock: i comandi arrivano sul thread di rete, i passi di simulazione sul thread principale |
+| **Slave** | [slaves/](../sim-datacenter/src/sim_datacenter/slaves/) | Un oggetto per touchpoint, che traduce tra Plant e JSON: la **Probe** costruisce la telemetria, l'**Effector** valida e applica i comandi. **Non decide nulla** |
+| **Runner** | [runner.py](../sim-datacenter/src/sim_datacenter/runner.py) | Collante: a ogni passo fa pubblicare tutte le telemetrie e instrada ogni comando ricevuto allo Slave proprietario del topic. Riceve una funzione `publish` invece del client MQTT, quindi si testa senza broker |
 
-**Che cosa esegue.** Un processo Python (`python -m sim_datacenter.main`) con:
-* **Ciclo di simulazione** a periodo fisso. A ogni tick:
-  1. legge i disturbi correnti, cioè gli ultimi ricevuti da `sim-uncertainty` (in 1.2 sono costanti da configurazione);
-  2. chiama `thermoshift_core` per calcolare lo stato al passo $k+1$;
-  3. ogni Slave pubblica la propria telemetria JSON, con `run_id` e `sim_time`.
-* **Thread MQTT** (loop di `paho-mqtt`) che riceve i comandi. Ogni Effector **valida** il comando: valori limitati a [0, 1], pesi rinormalizzati a somma 1, campi sconosciuti rifiutati. Poi aggiorna gli attuatori nel Plant, che li userà dal tick successivo. L'esito (`ack`/`rejected`) è visibile in telemetria e nei log.
+**I 7 touchpoint** (i nomi dei metodi corrispondono alle interfacce della Spec §2.1):
+
+| Slave | Probe → topic di telemetria | Effector ← topic di comando | Campi del comando |
+| :--- | :--- | :--- | :--- |
+| `LoadBalancerSlave` | `get_workload_metrics()` → `telemetry/loadbalancer` | `set_routing_weights(w1, w2, w3)` ← `commands/loadbalancer` | `{"weights": [w1, w2, w3]}` (la migrazione dei job arriva nello step 2.6) |
+| `RackSlave` ×3 | `get_rack_telemetry()` → `telemetry/rack/{id}` | `set_rack_controls(f_cpu, v_fan)` ← `commands/rack/{id}` | `{"f_cpu": x, "v_fan": y}` (anche uno solo dei due) |
+| `CracSlave` | `get_crac_status()` → `telemetry/crac` | `set_crac_actuators(...)` ← `commands/crac` | `{"p_comp", "v_crac", "u_hum", "u_dehum"}` (qualsiasi sottoinsieme) |
+| `FreeCoolingSlave` | `get_outdoor_environment()` → `telemetry/freecooling` | `set_free_cooling_damper(a_fc)` ← `commands/freecooling` | `{"a_fc": x}` |
+| `FacilityMeterSlave` | `get_facility_power()` → `telemetry/facility` | — (solo lettura) | — |
+
+Il **contatore energetico di sala** (`facility`) è un'estensione della Spec §2.2. $P_{tot}$ e PUE sono grandezze dell'intera sala e non di una singola risorsa, e servono alla dashboard (§6.3) e ai KPI (§7).
+
+**Che cosa esegue.** Il processo `python -m sim_datacenter.main`:
+1. **avvio:** legge la configurazione e `physics.yaml`, crea Plant e Slave, si collega al broker riprovando finché non è raggiungibile e si iscrive ai 6 topic di comando (di nuovo a ogni riconnessione);
+2. **ciclo di simulazione** a cadenza fissa, un passo ogni $\Delta t$/`SIM_SPEEDUP` secondi reali (Spec §6.2). A ogni passo $k$:
+   1. il Plant esegue `step()` con gli attuatori e i disturbi correnti e produce l'**istantanea** del passo $k$ (stato, comandi, disturbi e osservabili dello stesso $k$, quindi coerenti tra loro);
+   2. ogni Slave pubblica la propria telemetria (7 messaggi JSON con `run_id`, `sim_time`, `step`, `resource`);
+   3. ogni 12 passi (1 minuto simulato) scrive nel log una riga di riepilogo: $T_{in}$, $RH_{in}$, $U$, $P_{tot}$, PUE;
+3. **thread MQTT** (loop di `paho-mqtt`): ogni comando ricevuto viene instradato allo Slave del topic e **validato**:
+
+| Caso | Esito | Effetto |
+| :--- | :--- | :--- |
+| Valori validi | `ack` | applicati dal passo successivo; log `INFO` |
+| Valori fuori dominio (es. `p_comp: 7`) | `ack` con campi **corretti** | limitati al dominio fisico (`f_cpu ≥ 0.1`, gli altri in [0, 1]); pesi rinormalizzati **mantenendo le proporzioni**; log `WARNING` |
+| JSON malformato, campo sconosciuto, valore non numerico/NaN/booleano, nessun campo di comando | `rejected` | **nulla** viene applicato; log `WARNING` |
+| Umidificatore acceso mentre il deumidificatore è attivo (o viceversa) | `ack` | vince il **comando più recente**: l'altro attuatore viene spento |
+
+I campi `run_id`, `issued_at`, `source`, `seq` e `sim_time` sono ammessi come metadati e ignorati. Ogni telemetria con un Effector include i contatori cumulativi `cmd_accepted`, `cmd_adjusted` e `cmd_rejected`, così gli esiti dei comandi finiscono anche in InfluxDB.
 
 **Perché la validazione sta negli Slave:** è l'ultimo punto prima dell'impianto. Anche un Master difettoso non può impostare valori fisicamente impossibili.
 
-**Esempio di payload** (`thermoshift/telemetry/rack/2`):
-```json
-{"run_id": "dev", "sim_time": 1250.0, "rack_id": 2, "t_in": 24.8, "t_out": 37.1,
- "cpu_util": 0.63, "queue_len": 4.0, "fan_rpm": 4100, "fan_ok": 1,
- "f_cpu": 1.0, "v_fan": 0.6, "power_kw": 3.4}
+**Payload reali** (dalla verifica, passo 8):
+```text
+thermoshift/telemetry/rack/2   {"run_id":"dev","sim_time":40.0,"step":8,"resource":"rack","rack_id":2,"t_in":23.868,
+                                "t_out":30.401,"cpu_util":0.4667,"queue_len":0.0,"fan_rpm":3250.0,"fan_ok":1,"f_cpu":1.0,
+                                "v_fan":0.5,"arrivals":23.3333,"served":23.3333,"jobs_dropped_total":0.0,"server_kw":4.1,
+                                "fan_kw":0.0437,"power_kw":4.1437,"cmd_accepted":0,"cmd_rejected":0,"cmd_adjusted":0}
+thermoshift/telemetry/crac     {..., "power_kw":6.25,"t_supply":18.0,"rh_in":47.0,"compressor_on":1,"p_comp":0.5,"v_crac":0.5,
+                                "u_hum":0.0,"u_dehum":0.0,"u_hum_eff":0.0,"u_dehum_eff":0.0, ...}
+thermoshift/telemetry/facility {..., "p_it_kw":11.0194,"p_cool_kw":6.3625,"p_tot_kw":17.3819,"pue":1.5774}
 ```
+Tutti i payload sono **piatti**, senza liste né oggetti annidati, come richiesto dal parser `json_v2` di Telegraf (step 1.3).
 
-**Verifica.** `mosquitto_sub -t 'thermoshift/telemetry/#' -v` mostra la telemetria dei 6 Slave. Dopo un `mosquitto_pub` su `thermoshift/commands/crac`, le $T_{in}$ scendono.
+**Comportamento iniziale.** Finché non c'è un Master (step 1.5), il simulatore usa i comandi di default: ventole 0.5, compressore 0.5, CRAC 0.5, serrande chiuse, routing uniforme. I disturbi sono costanti, presi dall'ambiente (step 1.4: da `sim-uncertainty`).
+
+**Verifica.**
+* Unit test: `docker compose --profile test run --rm tests pytest sim-datacenter -v` (44 test su Plant, Slave, Runner e configurazione).
+* Integrazione (eseguita con `SIM_SPEEDUP=10`):
+  ```powershell
+  docker compose up -d
+  docker compose exec mosquitto mosquitto_sub -t 'thermoshift/telemetry/#' -v       # 7 messaggi per passo
+  docker compose exec mosquitto mosquitto_pub -t thermoshift/commands/crac -m '{\"p_comp\":1.0,\"v_crac\":1.0}'
+  docker compose exec mosquitto mosquitto_pub -t thermoshift/commands/rack/2 -m '{\"v_fan\":1.0}'
+  docker compose logs -f sim-datacenter
+  ```
+  Risultati osservati:
+  * $T_{in,2}$ è sceso da 23.83 °C a 20.57 °C in 170 s simulati;
+  * `{"p_comp": 7}` è stato limitato a 1.0 (`cmd_adjusted = 1`);
+  * `{"a_fc": "open"}` e `not json` sono stati rifiutati, con una riga `WARNING` nel log e senza effetti sull'impianto.
 
 ---
 
@@ -425,3 +465,4 @@ docker compose --profile test run --rm tests pytest tests/integration/test_itera
 | :--- | :--- | :--- |
 | 1.0 | 2026-12-15 | Scheletro del repository, `docker-compose.yml` con `mosquitto`, configurazione broker, `.env.example`, `.gitignore`, `.gitattributes`. Spec aggiornata con P1, P2, P9 (limite di mandata su CRAC e ventola, interblocco igrostatico, grandezze derivate). **Verifica:** Docker 29.10.1 + Compose v5.8.1; `mosquitto` *healthy* in ~10 s; messaggio `thermoshift/test hello` ricevuto dal subscriber. |
 | 1.1 | 2026-12-15 | Libreria `thermoshift_core` (models, params, workload, power, physics, topics, messaging), `config/physics.yaml` calibrato, servizio compose `tests` (profilo `test`), `pytest.ini`, `.dockerignore`. **Verifica:** 45/45 test superati. Due difetti emersi dai test e corretti nel codice: (1) `sanitized()` ora conserva le proporzioni dei pesi di routing; (2) la coda è limitata a ≥ 0 per evitare residui negativi da arrotondamento. Nota ambiente: durante la prima build `containerd` di Docker Desktop si è chiuso con un *bus error*; dopo un riavvio pulito (`wsl --shutdown`) la build è andata a buon fine. |
+| 1.2 | 2026-12-15 | **P3 deciso** (Spec §6.2: $\Delta t$ = 5 s simulati, `SIM_SPEEDUP`, `sim_time`). `sim-datacenter`: Plant thread-safe, 7 Slave (LB, Rack 1–3, CRAC, Free Cooling + contatore `facility`, nuovo topic `telemetry/facility` aggiunto alla Spec §2.2), Runner, `main.py` con cadenza su orologio monotono e arresto pulito su SIGTERM; servizio compose `sim-datacenter`. **Verifica:** 89/89 test (45 core + 44 sim). Integrazione: telemetria dei 7 touchpoint ricevuta; comando CRAC e ventola → $T_{in,2}$ da 23.83 a 20.57 °C; comando fuori range limitato, comandi malformati rifiutati senza effetti. |

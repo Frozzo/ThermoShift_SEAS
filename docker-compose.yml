@@ -18,6 +18,29 @@ services:
       timeout: 5s
       retries: 3
 
+  # Simulatore Ambiente: Plant fisico + Slave locali Probe/Effector (Spec §6.1, step 1.2)
+  sim-datacenter:
+    build:
+      context: .
+      dockerfile: sim-datacenter/Dockerfile
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    environment:
+      RUN_ID: ${RUN_ID:-dev}
+      SIM_SPEEDUP: ${SIM_SPEEDUP:-1}
+      # disturbi costanti finché non arriva sim-uncertainty (step 1.4)
+      SIM_LAMBDA_IN: ${SIM_LAMBDA_IN:-70}
+      SIM_T_EXT: ${SIM_T_EXT:-20}
+      SIM_RH_EXT: ${SIM_RH_EXT:-50}
+      MQTT_HOST: mosquitto
+      MQTT_BROKER_PORT: 1883
+      THERMOSHIFT_PHYSICS_CONFIG: /app/config/physics.yaml
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ./config:/app/config:ro
+    restart: unless-stopped
+
   # Test automatici (pytest) — non parte con `docker compose up`, solo con il profilo `test`:
   #   docker compose --profile test run --rm tests
   tests:
@@ -30,5 +53,5 @@ services:
       - .:/workspace
     environment:
       # i sorgenti montati hanno precedenza sul pacchetto installato nell'immagine
-      PYTHONPATH: /workspace/shared/thermoshift_core/src
+      PYTHONPATH: /workspace/shared/thermoshift_core/src:/workspace/sim-datacenter/src
       THERMOSHIFT_PHYSICS_CONFIG: /workspace/config/physics.yaml

@@ -145,7 +145,7 @@ Gli Slave locali incapsulano le operazioni di lettura (*Probe*) e scrittura (*Ef
 ### 2.2 Gerarchia dei Topic MQTT e Modello Dati nella Knowledge
 
 Ogni touchpoint pubblica e riceve messaggi su Eclipse Mosquitto secondo la seguente gerarchia di topic:
-* **Telemetrie (Slave $\to$ Monitor/Knowledge):** `thermoshift/telemetry/loadbalancer`, `thermoshift/telemetry/rack/{id}`, `thermoshift/telemetry/crac`, `thermoshift/telemetry/freecooling`;
+* **Telemetrie (Slave $\to$ Monitor/Knowledge):** `thermoshift/telemetry/loadbalancer`, `thermoshift/telemetry/rack/{id}`, `thermoshift/telemetry/crac`, `thermoshift/telemetry/freecooling`, `thermoshift/telemetry/facility`. L'ultimo è il contatore energetico di sala, una sonda di sola lettura senza attuatori: pubblica $P_{IT}$, $P_{cool}$, $P_{tot}$ e PUE (Sezione 1.3), grandezze che non appartengono a una singola risorsa;
 * **Sintomi e Allarmi (Analyze $\to$ Plan):** `thermoshift/events/symptoms`, `thermoshift/alerts/safety`;
 * **Comandi di Attuazione (Execute $\to$ Slave):** `thermoshift/commands/loadbalancer`, `thermoshift/commands/rack/{id}`, `thermoshift/commands/crac`, `thermoshift/commands/freecooling`.
 
@@ -274,6 +274,16 @@ Il simulatore separa le proprietà fisiche (`NetworkProperties`), i parametri te
 * **Scenario Picco di Traffico + Ondata di Calore:** aumento a gradino di $\lambda_{in}$ combinato con $T_{ext}$ elevata; testa il bilanciamento proattivo dei job tra i rack e la modulazione del compressore CRAC.
 * **Scenario Criticità Igrometrica Esterna:** aria esterna molto secca ($RH_{ext} < 25\%$) o molto umida ($RH_{ext} > 75\%$); verifica che il modulo *Analyze* inibisca il *free cooling* sfavorevole e che il CRAC mantenga $RH_{in}$ entro i limiti di sicurezza.
 * **Scenario Guasto Ventola (Hardware Fault):** blocco improvviso della ventola su uno dei rack ($F_{ok,i} = 0$); verifica la diagnostica di coerenza in *Analyze*, il blocco dell'invio di nuovi job al rack guasto, la migrazione dei task attivi e l'eventuale *CPU throttling* preventivo.
+
+**Gestione del tempo di simulazione.** Il tempo simulato e il tempo reale sono separati da due parametri:
+* **passo simulato $\Delta t$** (`simulation.dt` in `config/physics.yaml`, default $5\,\text{s}$): è il $\Delta t$ delle equazioni della Sezione 1.2. Appartiene al modello fisico, quindi è lo stesso per simulatore e *Planner*;
+* **fattore di accelerazione `SIM_SPEEDUP`** (variabile d'ambiente, default $1$): il simulatore esegue un passo ogni $\Delta t / \texttt{SIM\_SPEEDUP}$ secondi reali. Vale $1$ in sviluppo (tempo reale, comodo da osservare in Grafana) e $10\text{–}60$ nei benchmark, per simulare ore di esercizio in pochi minuti.
+
+La cadenza è mantenuta su un orologio monotono, così i ritardi di un passo non si accumulano. Ogni messaggio di telemetria riporta due riferimenti temporali:
+* `sim_time`: secondi simulati dall'inizio del run, $k \cdot \Delta t$. È il riferimento per i KPI della Sezione 7;
+* il timestamp InfluxDB, in **tempo reale** (assegnato in ingestione), così Grafana mostra i dati "adesso" senza conversioni.
+
+Con `SIM_SPEEDUP > 1` le durate lette in Grafana vanno moltiplicate per il fattore di accelerazione; le metriche di valutazione usano sempre `sim_time`.
 
 ### 6.3 Dashboard di Osservabilità (Grafana)
 

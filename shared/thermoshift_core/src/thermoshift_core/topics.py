@@ -14,6 +14,7 @@ TELEMETRY_ALL = f"{ROOT}/telemetry/#"
 TELEMETRY_LOADBALANCER = f"{ROOT}/telemetry/loadbalancer"
 TELEMETRY_CRAC = f"{ROOT}/telemetry/crac"
 TELEMETRY_FREECOOLING = f"{ROOT}/telemetry/freecooling"
+TELEMETRY_FACILITY = f"{ROOT}/telemetry/facility"  # room energy meter (probe only)
 _TELEMETRY_RACK = f"{ROOT}/telemetry/rack/{{rack_id}}"
 
 # --- Commands: Master (Execute dispatch) -> Slave (Effector) ------------------

@@ -43,8 +43,11 @@ docker compose --profile test build tests               # solo se cambiano le di
 | Servizio | Porta host | Stato |
 | :--- | :--- | :--- |
 | `mosquitto` | 1883 | ✅ step 1.0 |
+| `sim-datacenter` | — | ✅ step 1.2 |
 | `tests` (profilo `test`) | — | ✅ step 1.1 |
-| `sim-datacenter`, `sim-uncertainty`, `master-ap`, `telegraf`, `influxdb`, `grafana` | — | in arrivo (vedi roadmap) |
+| `sim-uncertainty`, `master-ap`, `telegraf`, `influxdb`, `grafana` | — | in arrivo (vedi roadmap) |
+
+Per accelerare la simulazione (es. 10× il tempo reale): `$env:SIM_SPEEDUP="10"; docker compose up -d sim-datacenter`.
 
 ## Arresto
 
