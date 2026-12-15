@@ -1,5 +1,5 @@
 # ThermoShift DC — orchestrazione dei container (Spec §6.1)
-# Step 1.0: solo il broker MQTT. Gli altri servizi vengono aggiunti negli step successivi (vedi ROADMAP.md).
+# Servizi aggiunti progressivamente, step per step (vedi ROADMAP.md).
 name: thermoshift
 
 services:
@@ -17,3 +17,18 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
+
+  # Test automatici (pytest) — non parte con `docker compose up`, solo con il profilo `test`:
+  #   docker compose --profile test run --rm tests
+  tests:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: tests/Dockerfile
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+    environment:
+      # i sorgenti montati hanno precedenza sul pacchetto installato nell'immagine
+      PYTHONPATH: /workspace/shared/thermoshift_core/src
+      THERMOSHIFT_PHYSICS_CONFIG: /workspace/config/physics.yaml

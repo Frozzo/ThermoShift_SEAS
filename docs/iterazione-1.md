@@ -27,7 +27,7 @@ Il *Planner* predittivo con utility function **non** fa parte di questa iterazio
 | Step | Contenuto | Stato |
 | :--- | :--- | :--- |
 | 1.0 | Scheletro del repository + broker MQTT | ✅ completato e verificato |
-| 1.1 | Libreria condivisa `thermoshift_core` | ⏳ da fare |
+| 1.1 | Libreria condivisa `thermoshift_core` | ✅ completato e verificato (45 test) |
 | 1.2 | `sim-datacenter`: Plant e Slave | ⏳ da fare |
 | 1.3 | Knowledge: Telegraf → InfluxDB → Grafana | ⏳ da fare |
 | 1.4 | `sim-uncertainty`: disturbi e guasti | ⏳ da fare |
@@ -130,26 +130,55 @@ Il terminale 1 deve stampare `thermoshift/test hello`.
 | | |
 | :--- | :--- |
 | **Ruolo MAPE-K** | Modello del Managed System, parte della *Knowledge* statica |
-| **Tecnologia** | Pacchetto Python (`pip install`) con NumPy e PyYAML. **Non è un container**: è installato dentro `sim-datacenter`, `master-ap` e `tests` |
-| **Stato** | ⏳ Step 1.1 |
+| **Tecnologia** | Pacchetto Python `thermoshift-core` 0.1.0 ([../shared/thermoshift_core/](../shared/thermoshift_core/)), dipendenze NumPy, PyYAML, paho-mqtt. **Non è un container**: viene installato con `pip` dentro `tests` (e, dai prossimi step, in `sim-datacenter` e `master-ap`) |
+| **Parametri** | [../config/physics.yaml](../config/physics.yaml) |
+| **Stato** | ✅ Step 1.1 (45 test superati) |
 
 **Che cosa fa.** È la **Single Source of Truth** della fisica del Data Center. Contiene le equazioni della Spec §1.2–1.3 e i loro parametri. Il simulatore la usa per far evolvere l'impianto "reale"; il *Planner* (Iterazione 2) la userà per prevedere l'effetto delle azioni. Avendo un solo modello, simulatore e Planner non possono divergere.
 
-**Che cosa esegue.** Nulla da sola: è una libreria di funzioni pure (stesso input, stesso output, nessun effetto collaterale), chiamate dagli altri componenti. I moduli previsti sono:
+**Che cosa esegue.** Nulla da sola: è una libreria di funzioni pure (stesso input, stesso output, nessun effetto collaterale), chiamate dagli altri componenti.
 
-| Modulo | Contenuto |
+| Modulo | Contenuto | Funzioni / classi principali |
+| :--- | :--- | :--- |
+| `models.py` | Modello dati tipizzato, in due forme: **oggetti** leggibili per i servizi e **array** NumPy per il calcolo | `PlantState`, `ControlVector`, `Disturbances` (immutabili, con `to_arrays()`); `PlantArrays`, `ControlArrays`, `DisturbanceArrays`; `ControlVector.sanitized()` = validazione dei comandi (clamp in [0, 1], `f_cpu ≥ 0.1`, pesi rinormalizzati mantenendo le proporzioni, hum e dehum mai insieme) |
+| `params.py` | Legge `config/physics.yaml` e lo valida | `load_params()`, `PhysicsParams` (array per rack in sola lettura; proprietà `p_max`). Rifiuta parametri mancanti, negativi, `p_peak < p_idle`, banda morta incoerente e **passi instabili** ($\frac{\Delta t}{\tau_i}(\beta_i + \gamma_{crac} + \gamma_{fc}) \ge 1$) |
+| `workload.py` | Code a fluido (Spec §1.3) | `workload_step()` → arrivi, job serviti, $U_i$, coda al passo successivo, job scartati |
+| `power.py` | Modello di potenza (Spec §1.3) | `compute_power()` → `PowerBreakdown` (server, ventole, compressore, ventilatori CRAC, hum/dehum su intensità **effettive**, serrande, $P_{IT}$, $P_{cool}$, $P_{tot}$, PUE) |
+| `physics.py` | Dinamica termo-igrometrica (Spec §1.2) e passo completo dell'impianto | `thermal_step()`, `humidity_step()`, `effective_humidity_actuation()` (interblocco igrostatico), `outlet_temperature()`, `fan_rpm()`, `supply_temperature_reading()`; **`step(state, control, dist, params) → StepResult(next_state, obs)`** |
+| `topics.py` | Nomi dei topic MQTT (Spec §2.2 + estensioni) | costanti `TELEMETRY_*`, `COMMANDS_*`, `EVENTS_SYMPTOMS`, `ALERTS_SAFETY`, `ANALYSIS_METRICS`, `ADAPTATION_PLAN`, `SIM_*`; `telemetry_rack(id)`, `commands_rack(id)` |
+| `messaging.py` | Supporto MQTT comune | `encode()`/`decode()` JSON (gestisce i tipi NumPy), `create_client()` (paho-mqtt v2 con riconnessione), `connect_with_retry()` (attende il broker all'avvio dei container) |
+
+**Cosa succede in una chiamata a `step()`**, nell'ordine:
+1. limita i comandi al loro dominio fisico (difesa da valori fuori range);
+2. **workload:** distribuisce $\lambda_{in}$ secondo i pesi, calcola job serviti, $U_i$, coda e job scartati;
+3. **interblocco igrostatico:** annulla umidificatore e deumidificatore se $RH_{in}$ è in banda morta;
+4. **dinamica termica:** $T_{in,i}(k+1)$, con raffreddamento di CRAC e ventola proporzionale a $\max(0, T_{in,i} - T_{mandata})$;
+5. **dinamica igrometrica:** $RH_{in}(k+1)$, limitata a [0, 100];
+6. **osservabili al passo k:** $T_{out,i}$, RPM, $T_{mandata}$ letta dal CRAC, potenze e PUE.
+
+**Scelta chiave: forma vettoriale.** Le funzioni lavorano su array con dimensioni di *batch* arbitrarie; le grandezze per rack hanno un ultimo asse di 3 elementi. Con uno stato singolo il batch è `()`; con N piani candidati è `(N,)`, e lo stato singolo viene combinato con gli N piani grazie al *broadcasting* NumPy. Misurato: **50 000 piani valutati in circa 51 ms** in un'unica chiamata. Questo rientra nell'obiettivo di P6 per il Planner dell'Iterazione 2.
+
+**Calibrazione di `physics.yaml`** (valori misurati, non stimati):
+
+| Condizione | Risultato |
 | :--- | :--- |
-| `models.py` | Dataclass tipizzate: `RackState`, `RoomState`, `PlantState`, `Disturbances`, `ControlVector`, con conversione verso array NumPy |
-| `params.py` | Legge `config/physics.yaml` e produce `PhysicsParams` immutabile, validando i valori (es. $\Delta t/\tau < 1$ per la stabilità numerica) |
-| `physics.py` | `thermal_step()` e `humidity_step()`: un passo $\Delta t$ della dinamica termica (con i limiti $\max(0, T_{in} - T_{mandata})$ su CRAC e ventola) e igrometrica (con interblocco igrostatico) |
-| `workload.py` | Code a fluido: arrivi $w_{r,i}\lambda_{in}$, capacità $\mu_i f_{cpu,i}$, job serviti, utilizzo $U_i$, job scartati |
-| `power.py` | Potenze di server, ventole, compressore, CRAC, hum/dehum (nulle in banda morta), serrande; $P_{tot}$ e PUE |
-| `topics.py` | Costanti con i nomi dei topic, così nessun componente scrive stringhe "a mano" |
-| `messaging.py` | Creazione del client MQTT con riconnessione automatica, serializzazione JSON dei payload |
+| Punto nominale: $\lambda_{in} = 70$ job/s, ventole 0.6, compressore 0.5, CRAC 0.6, serrande chiuse, $T_{ext} = 20$ °C | $T_{in} = (22.9,\ 22.5,\ 24.5)$ °C; $U = (0.58,\ 0.47,\ 0.78)$; $P_{tot} = 17.7$ kW; **PUE = 1.60** |
+| Rack 2 con ventola guasta, a pieno carico, CRAC al 100 % | $T_{in,2} \to 35.5$ °C: il CRAC da solo **non basta**, il Master dovrà ridurre il carico (routing o throttling). È voluto, per rendere significativo lo scenario di guasto |
+| Consumo massimo di targa | $P_{max} = 34.6$ kW |
 
-**Scelta chiave: forma vettoriale.** Le funzioni accettano sia un singolo stato sia un array di N stati. Lo stesso codice fa avanzare il simulatore di un passo e, nell'Iterazione 2, valuta migliaia di piani candidati in un'unica operazione NumPy.
+**Verifica.** 45 test pytest nel container `tests`, tutti superati:
 
-**Verifica.** Test di proprietà fisiche con pytest nel container `tests`: equilibrio, monotonia, convergenza del free cooling, ventola guasta, limite di mandata, interblocco igrostatico, equivalenza vettoriale/scalare, conservazione dei job (dettagli in ROADMAP, step 1.1).
+| File | Cosa verifica |
+| :--- | :--- |
+| `test_physics.py` | equilibrio senza carico né attuatori; più carico → più caldo; più compressore → più freddo; free cooling che converge a $T_{ext}$ e $RH_{ext}$; ventola guasta = nessun raffreddamento e RPM a 0; **$T_{mandata}$ come limite inferiore** (P1, P9); **interblocco igrostatico** in banda morta (effetto e consumo nulli) e fuori banda (consumo proporzionale); RH limitata a [0, 100]; $T_{out}$ limitata; lettura di $T_{mandata}$; **step vettoriale = N step scalari**; calibrazione nominale; ventola guasta pericolosa a pieno carico; nessuna modifica degli input |
+| `test_workload.py` | **conservazione dei job** su 500 casi casuali con sovraccarico; carico leggero servito tutto; sovraccarico → coda piena → job scartati; il throttling riduce la capacità; svuotamento della coda |
+| `test_power.py` | coerenza dei totali e del PUE; server a vuoto = $P_{idle}$; legge cubica delle ventole; ventola guasta = consumo nullo; consumo massimo ≤ $P_{max}$ |
+| `test_models_params.py` | validazione di `ControlVector`; andata e ritorno stato ↔ array; caricamento e validazione dei parametri (passo instabile, rack mancanti, coefficienti negativi, parametri mancanti); nomi dei topic; JSON con tipi NumPy |
+
+```powershell
+docker compose --profile test run --rm tests                      # tutti i test
+docker compose --profile test run --rm tests pytest -v -k hygro   # solo i test sull'igrostato
+```
 
 ---
 
@@ -346,15 +375,15 @@ I sotto-componenti, uno per package Python:
 | | |
 | :--- | :--- |
 | **Ruolo** | Supporto allo sviluppo (non fa parte del sistema in esecuzione) |
-| **Tecnologia** | Container Python 3.12 con pytest e tutti i pacchetti del progetto installati |
-| **Stato** | ⏳ Step 1.1 |
+| **Tecnologia** | Immagine `python:3.12-slim` ([../tests/Dockerfile](../tests/Dockerfile)) con `thermoshift-core[test]` installato; configurazione in [../pytest.ini](../pytest.ini) |
+| **Stato** | ✅ Step 1.1 |
 
 **Che cosa fa.** Esegue i test automatici in un ambiente identico a quello dei container, senza bisogno di Python sulla macchina host.
 
 **Che cosa esegue.**
-* `docker compose --profile test run --rm tests` lancia `pytest` su:
-  * unit test di `shared/`, `sim-datacenter/`, `sim-uncertainty/` e `master-ap/`;
-  * nello step 1.7, il test di integrazione `tests/integration/test_iteration1.py`, che avvia lo stack e interroga InfluxDB.
+* `docker compose --profile test run --rm tests` lancia `pytest` sui percorsi elencati in `pytest.ini`. Oggi sono i test di `shared/thermoshift_core`; negli step successivi si aggiungono quelli di `sim-datacenter/`, `sim-uncertainty/`, `master-ap/` e, nello step 1.7, il test di integrazione `tests/integration/test_iteration1.py`.
+* **Codice sempre aggiornato senza ricostruire:** il repository è montato in `/workspace` e `PYTHONPATH` punta ai sorgenti montati, che hanno la precedenza sul pacchetto installato nell'immagine. L'immagine va ricostruita (`docker compose --profile test build tests`) solo quando cambiano le dipendenze nel `pyproject.toml`.
+* `THERMOSHIFT_PHYSICS_CONFIG=/workspace/config/physics.yaml`: i test usano lo stesso file di parametri dei servizi.
 * Grazie al profilo `test`, il servizio non parte con un normale `docker compose up`.
 
 ---
@@ -395,3 +424,4 @@ docker compose --profile test run --rm tests pytest tests/integration/test_itera
 | Step | Data | Note |
 | :--- | :--- | :--- |
 | 1.0 | 2026-12-15 | Scheletro del repository, `docker-compose.yml` con `mosquitto`, configurazione broker, `.env.example`, `.gitignore`, `.gitattributes`. Spec aggiornata con P1, P2, P9 (limite di mandata su CRAC e ventola, interblocco igrostatico, grandezze derivate). **Verifica:** Docker 29.10.1 + Compose v5.8.1; `mosquitto` *healthy* in ~10 s; messaggio `thermoshift/test hello` ricevuto dal subscriber. |
+| 1.1 | 2026-12-15 | Libreria `thermoshift_core` (models, params, workload, power, physics, topics, messaging), `config/physics.yaml` calibrato, servizio compose `tests` (profilo `test`), `pytest.ini`, `.dockerignore`. **Verifica:** 45/45 test superati. Due difetti emersi dai test e corretti nel codice: (1) `sanitized()` ora conserva le proporzioni dei pesi di routing; (2) la coda è limitata a ≥ 0 per evitare residui negativi da arrotondamento. Nota ambiente: durante la prima build `containerd` di Docker Desktop si è chiuso con un *bus error*; dopo un riavvio pulito (`wsl --shutdown`) la build è andata a buon fine. |

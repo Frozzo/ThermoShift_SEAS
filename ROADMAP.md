@@ -148,9 +148,9 @@ ThermoShift_SEAS/
 - **Commit:** `chore: repository skeleton and mosquitto broker`
 
 ### Step 1.1 — Libreria condivisa `thermoshift_core`: modelli e fisica
-- [ ] **Prerequisiti:** **[P1]**, **[P2]** e **[P9]** chiusi (Spec §1.2–1.3).
-- [ ] **Cosa implementa**
-  - `models.py`: dataclass `RackState`, `RoomState`, `PlantState`, `Disturbances`, `ControlVector`, con metodi `to_arrays()`/`from_arrays()` per il passaggio alla forma vettoriale.
+- [x] **Prerequisiti:** **[P1]**, **[P2]** e **[P9]** chiusi (Spec §1.2–1.3).
+- [x] **Cosa implementa**
+  - `models.py`: dataclass `PlantState` (stato dei 3 rack e della sala in un unico oggetto), `Disturbances`, `ControlVector`, con metodi `to_arrays()`/`from_arrays()` verso le controparti vettoriali `PlantArrays`, `DisturbanceArrays`, `ControlArrays`.
   - `params.py` + `config/physics.yaml`: coefficienti $\tau_i, \tau_{rh}, \alpha_i, \beta_i, \gamma_{crac}, \gamma_{fc}, \eta_{fc}, \eta_{hum}, \eta_{dehum}$ diversi per i 3 rack eterogenei, più capacità e potenze di targa. Caricati in una `PhysicsParams` immutabile, con validazione (valori positivi, $\Delta t / \tau < 1$ per la stabilità numerica).
   - `physics.py`: `thermal_step()` e `humidity_step()` (Spec §1.2), scritte in NumPy in modo che accettino sia scalari sia array di forma `(N_piani, 3)`. Clipping fisico dei risultati (RH in [0, 100]).
   - `workload.py`: modello a fluido delle code (vedi **[P2]**). Arrivi per rack $\lambda_i = w_{r,i}\lambda_{in}$, capacità $\mu_i \cdot f_{cpu,i}$, coda $Q_i$, utilizzo $U_i$, job scartati oltre $Q_{max}$.

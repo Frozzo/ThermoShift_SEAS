@@ -1,0 +1,78 @@
+# ThermoShift DC — parametri fisici del Data Center simulato (Spec §1.2–1.3)
+#
+# Single Source of Truth: questo file è letto da thermoshift_core.params e quindi usato
+# identico da sim-datacenter (evoluzione reale) e da master-ap (simulazioni what-if).
+#
+# Convenzioni (Spec §1.2):
+#   - comandi e utilizzi normalizzati in [0, 1];
+#   - temperature in °C, umidità in %RH [0, 100], potenze in kW, capacità in job/s, tempi in s.
+#
+# Forma della dinamica termica: T(k+1) = T(k) + dt/tau * ( ... ), quindi:
+#   alpha        [°C]      riscaldamento a pieno carico (U * f_cpu = 1)
+#   beta, gamma  [1]       guadagni adimensionali moltiplicati per il salto termico (°C)
+#
+# Calibrazione (punto nominale: carico ~60 %, ventole 0.6, compressore 0.5, CRAC 0.6, serrande chiuse):
+#   T_in a regime ≈ 22–25 °C, PUE ≈ 1.5–1.7. Con ventola guasta e carico pieno il solo CRAC
+#   non basta a restare sotto i 35 °C sul rack 2: serve ridurre il carico (routing / throttling).
+
+simulation:
+  dt: 5.0                 # passo di integrazione [s]
+
+racks:                    # tre rack eterogenei (ordine = rack_id 1, 2, 3)
+  - id: 1                 # rack bilanciato
+    tau: 240.0            # inerzia termica [s]
+    alpha: 12.0           # [°C]
+    beta: 2.0             # efficacia ventola [1]
+    kappa: 6.0            # salto T_out - T_in a pieno carico e ventola al 100 % [°C]
+    mu: 40.0              # capacità nominale a f_cpu = 1 [job/s]
+    q_max: 400.0          # coda massima [job]
+    p_idle: 1.5           # [kW]
+    p_peak: 5.0           # [kW]
+    p_fan_max: 0.30       # [kW]
+    rpm_max: 6000.0
+  - id: 2                 # rack ad alta densità: più calore, meno inerzia
+    tau: 180.0
+    alpha: 14.0
+    beta: 2.0
+    kappa: 7.0
+    mu: 50.0
+    q_max: 500.0
+    p_idle: 2.0
+    p_peak: 6.5
+    p_fan_max: 0.35
+    rpm_max: 6500.0
+  - id: 3                 # rack a bassa densità: più inerzia, ventola meno efficace
+    tau: 360.0
+    alpha: 10.0
+    beta: 1.6
+    kappa: 5.0
+    mu: 30.0
+    q_max: 300.0
+    p_idle: 1.2
+    p_peak: 4.0
+    p_fan_max: 0.25
+    rpm_max: 5500.0
+
+crac:
+  t_supply: 18.0          # T_mandata: setpoint FISSO dell'aria trattata [°C] (Spec §1.2, P1)
+  gamma: 0.8              # efficacia frigorifera [1]
+  eta_hum: 20.0           # efficacia umidificatore [%RH]
+  eta_dehum: 20.0         # efficacia deumidificatore [%RH]
+  p_comp_max: 12.0        # [kW]
+  p_fan_max: 2.0          # ventilatori CRAC [kW]
+  p_hum_max: 3.0          # [kW]
+  p_dehum_max: 4.0        # [kW]
+
+free_cooling:
+  gamma: 1.0              # scambio termico con l'aria esterna [1]
+  eta: 1.0                # ricambio igrometrico con l'aria esterna [1]
+  p_max: 0.2              # motore serrande + immissione [kW]
+
+room:
+  tau_rh: 600.0           # inerzia igrometrica [s]
+  rh_deadband: [40.0, 55.0]   # banda morta e interblocco igrostatico [%RH] (Spec §1.3, §4.1)
+  t_out_max: 60.0         # limite fisico di T_out [°C]
+  fan_eps: 0.05           # flusso minimo residuo per il calcolo di T_out (evita divisione per zero)
+
+limits:
+  f_cpu_min: 0.1          # frequenza CPU minima ammessa (f_cpu ∈ [f_cpu_min, 1])

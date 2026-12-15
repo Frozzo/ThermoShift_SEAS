@@ -31,11 +31,19 @@ docker compose exec mosquitto mosquitto_pub -t thermoshift/test -m 'hello'
 
 Il terminale 1 deve stampare `thermoshift/test hello`.
 
+## Test
+
+```powershell
+docker compose --profile test run --rm tests            # esegue tutti i test (pytest)
+docker compose --profile test build tests               # solo se cambiano le dipendenze
+```
+
 ## Servizi
 
 | Servizio | Porta host | Stato |
 | :--- | :--- | :--- |
 | `mosquitto` | 1883 | ✅ step 1.0 |
+| `tests` (profilo `test`) | — | ✅ step 1.1 |
 | `sim-datacenter`, `sim-uncertainty`, `master-ap`, `telegraf`, `influxdb`, `grafana` | — | in arrivo (vedi roadmap) |
 
 ## Arresto

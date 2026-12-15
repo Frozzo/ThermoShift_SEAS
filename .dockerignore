@@ -1,0 +1,14 @@
+# Build context = radice del repo: escludiamo ciò che non serve alle immagini
+.git
+.env
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/*.egg-info
+*.docx
+*.pdf
+docs/
+grafana/
+influxdb/
+telegraf/
+mosquitto/

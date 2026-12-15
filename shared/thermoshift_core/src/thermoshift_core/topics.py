@@ -1,0 +1,52 @@
+"""MQTT topic hierarchy (Spec §2.2 + extensions decided in ROADMAP P5).
+
+Every component must build topic names through this module, never by hand.
+"""
+
+from __future__ import annotations
+
+from thermoshift_core.models import N_RACKS
+
+ROOT = "thermoshift"
+
+# --- Telemetry: Slave (Probe) -> Knowledge -----------------------------------
+TELEMETRY_ALL = f"{ROOT}/telemetry/#"
+TELEMETRY_LOADBALANCER = f"{ROOT}/telemetry/loadbalancer"
+TELEMETRY_CRAC = f"{ROOT}/telemetry/crac"
+TELEMETRY_FREECOOLING = f"{ROOT}/telemetry/freecooling"
+_TELEMETRY_RACK = f"{ROOT}/telemetry/rack/{{rack_id}}"
+
+# --- Commands: Master (Execute dispatch) -> Slave (Effector) ------------------
+COMMANDS_ALL = f"{ROOT}/commands/#"
+COMMANDS_LOADBALANCER = f"{ROOT}/commands/loadbalancer"
+COMMANDS_CRAC = f"{ROOT}/commands/crac"
+COMMANDS_FREECOOLING = f"{ROOT}/commands/freecooling"
+_COMMANDS_RACK = f"{ROOT}/commands/rack/{{rack_id}}"
+
+# --- Analyze -> Plan / Knowledge ---------------------------------------------
+EVENTS_SYMPTOMS = f"{ROOT}/events/symptoms"
+ALERTS_SAFETY = f"{ROOT}/alerts/safety"
+ANALYSIS_METRICS = f"{ROOT}/analysis/metrics"
+
+# --- Plan -> Knowledge (Adaptation Data Model) -------------------------------
+ADAPTATION_PLAN = f"{ROOT}/adaptation/plan"
+
+# --- Simulation-internal topics (the Master must NOT subscribe to these) -----
+SIM_DISTURBANCES = f"{ROOT}/sim/disturbances"
+SIM_FAULTS = f"{ROOT}/sim/faults"
+SIM_CONTROL = f"{ROOT}/sim/control"
+
+
+def _check_rack(rack_id: int) -> int:
+    rack_id = int(rack_id)
+    if not 1 <= rack_id <= N_RACKS:
+        raise ValueError(f"rack_id must be in 1..{N_RACKS}, got {rack_id}")
+    return rack_id
+
+
+def telemetry_rack(rack_id: int) -> str:
+    return _TELEMETRY_RACK.format(rack_id=_check_rack(rack_id))
+
+
+def commands_rack(rack_id: int) -> str:
+    return _COMMANDS_RACK.format(rack_id=_check_rack(rack_id))
