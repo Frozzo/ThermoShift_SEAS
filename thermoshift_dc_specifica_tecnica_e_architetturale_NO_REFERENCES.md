@@ -31,7 +31,7 @@ L'ambiente simulato evolve a passi temporali discreti di durata $\Delta t$.
 
 All'istante discreto $k$, lo **stato interno osservabile** $x(k)$ del Data Center è descritto dai parametri dei tre rack $i \in \{1, 2, 3\}$ e dell'ambiente di sala:
 * $T_{in,i}(k)$ e $T_{out,i}(k)$: temperature dell'aria in ingresso e in uscita dal rack $i$ ($^\circ\text{C}$);
-* $U_i(k)$: utilizzo CPU del rack $i$ ($\%$) e $Q_i(k)$: lunghezza della coda locale dei job attivi;
+* $U_i(k) \in [0, 1]$: utilizzo CPU del rack $i$ (frazione della capacità corrente; visualizzato in $\%$) e $Q_i(k)$: lunghezza della coda locale dei job attivi;
 * $RPM_i(k)$ e $F_{ok,i}(k) \in \{0, 1\}$: velocità della ventola e stato di integrità funzionale del rack $i$;
 * $RH_{in}(k)$: umidità relativa interna della sala server ($\%$);
 * $P_{tot}(k)$: potenza elettrica complessiva assorbita da CRAC, ventole e server ($\text{kW}$).
@@ -50,15 +50,61 @@ Il **vettore di controllo** $u(k)$ gestito dagli attuatori comprende:
 * intensità di umidificazione $u_{hum} \in [0, 100\%]$ e di deumidificazione $u_{dehum} \in [0, 100\%]$;
 * apertura delle serrande di *free cooling* $a_{fc} \in [0, 100\%]$.
 
-**Dinamica termica discreta** di ciascun rack $i$ al passo $k+1$ (tiene conto dell'inerzia termica $\tau_i$ distinta per i tre rack eterogenei, del calore generato dal carico computazionale, dell'estrazione d'aria della ventola e del raffreddamento fornito dal mix tra CRAC e *free cooling*):
+**Convenzione sulle unità.** Nelle equazioni e nei payload MQTT tutti i comandi e gli utilizzi ($w_{r,i}, f_{cpu,i}, v_{fan,i}, p_{comp}, v_{crac}, u_{hum}, u_{dehum}, a_{fc}, U_i$) sono **normalizzati in $[0, 1]$**; la notazione $0\text{–}100\%$ indica solo come vengono visualizzati. Le grandezze fisiche restano nelle proprie unità: $^\circ\text{C}$, $\%RH$ (in $[0, 100]$), $\text{kW}$, job/s.
 
-$$T_{in,i}(k+1) = T_{in,i}(k) + \frac{\Delta t}{\tau_i} \Big( \alpha_i \cdot U_i(k) \cdot f_{cpu,i}(k) - \beta_i \cdot v_{fan,i}(k) \cdot F_{ok,i}(k) - \gamma_{crac} \cdot p_{comp}(k) \cdot v_{crac}(k) - \gamma_{fc} \cdot a_{fc}(k) \cdot \big(T_{in,i}(k) - T_{ext}(k)\big) \Big)$$
+**Dinamica termica discreta** di ciascun rack $i$ al passo $k+1$. Tiene conto dell'inerzia termica $\tau_i$ distinta per i tre rack eterogenei, del calore generato dal carico computazionale, dell'estrazione d'aria della ventola e del raffreddamento fornito dal mix tra CRAC e *free cooling*:
 
-**Dinamica igrometrica discreta** dell'umidità relativa interna $RH_{in}(k+1)$ (non dipende dal carico computazionale dei job, bensì dal ricambio d'aria esterno introdotto dalle serrande di *free cooling* e dall'azione diretta di umidificazione o deumidificazione del CRAC):
+$$T_{in,i}(k+1) = T_{in,i}(k) + \frac{\Delta t}{\tau_i} \Big( \alpha_i \cdot U_i(k) \cdot f_{cpu,i}(k) - \beta_i \cdot v_{fan,i}(k) \cdot F_{ok,i}(k) \cdot \max\big(0,\, T_{in,i}(k) - T_{mandata}\big) - \gamma_{crac} \cdot p_{comp}(k) \cdot v_{crac}(k) \cdot \max\big(0,\, T_{in,i}(k) - T_{mandata}\big) - \gamma_{fc} \cdot a_{fc}(k) \cdot \big(T_{in,i}(k) - T_{ext}(k)\big) \Big)$$
 
-$$RH_{in}(k+1) = RH_{in}(k) + \frac{\Delta t}{\tau_{rh}} \Big( \eta_{fc} \cdot a_{fc}(k) \cdot \big(RH_{ext}(k) - RH_{in}(k)\big) + \eta_{hum} \cdot u_{hum}(k) - \eta_{dehum} \cdot u_{dehum}(k) \Big)$$
+Il contributo del CRAC e quello della ventola del rack sono proporzionali al salto termico tra l'aria del rack e l'aria di mandata, e sono nulli quando $T_{in,i} \le T_{mandata}$. Un'unità di condizionamento non può portare l'aria sotto la propria temperatura di mandata, e la ventola del rack estrae calore solo convogliando il flusso d'aria fredda del CRAC: senza salto termico non c'è calore da estrarre. Senza questi limiti, mantenere CRAC o ventole accesi a lungo (anche su un rack scarico) farebbe scendere $T_{in,i}$ senza limite.
 
-I coefficienti fisici ($\tau_i, \tau_{rh}, \alpha_i, \beta_i, \gamma_{crac}, \gamma_{fc}, \eta_{fc}, \eta_{hum}, \eta_{dehum}$) costituiscono i parametri strutturali del simulatore e sono memorizzati nella *Knowledge* per consentire al *Planner* di eseguire simulazioni *what-if* coerenti con la fisica dell'ambiente.
+**Temperatura di mandata $T_{mandata}$: setpoint fisso.** $T_{mandata}$ è un **parametro costante** del CRAC (es. $18\,^\circ\text{C}$, memorizzato con gli altri coefficienti fisici) e **non** una funzione della potenza del compressore. Il compressore e i ventilatori modulano la *capacità* frigorifera attraverso il prodotto $p_{comp} \cdot v_{crac}$, mentre la *temperatura obiettivo* dell'aria trattata resta fissa. Farla dipendere anche da $p_{comp}$ conterebbe due volte lo stesso effetto (termine quadratico in $p_{comp}$) e renderebbe meno leggibile il modello usato dal *Planner*. La sonda `getCracStatus()` riporta $T_{mandata}$ quando $p_{comp} > 0$; quando il compressore è spento riporta la media delle $T_{in,i}$, perché l'aria viene solo ricircolata senza essere trattata.
+
+**Dinamica igrometrica discreta** dell'umidità relativa interna $RH_{in}(k+1)$. Non dipende dal carico computazionale dei job, ma dal ricambio d'aria esterno introdotto dalle serrande di *free cooling* e dall'azione diretta di umidificazione o deumidificazione del CRAC:
+
+$$RH_{in}(k+1) = RH_{in}(k) + \frac{\Delta t}{\tau_{rh}} \Big( \eta_{fc} \cdot a_{fc}(k) \cdot \big(RH_{ext}(k) - RH_{in}(k)\big) + \eta_{hum} \cdot u^{eff}_{hum}(k) - \eta_{dehum} \cdot u^{eff}_{dehum}(k) \Big)$$
+
+dove $u^{eff}_{hum}$ e $u^{eff}_{dehum}$ sono le intensità *effettive* dopo l'interblocco igrostatico definito nella Sezione 1.3. Il risultato è limitato all'intervallo fisico $[0, 100]$.
+
+I coefficienti fisici ($\tau_i, \tau_{rh}, \alpha_i, \beta_i, \gamma_{crac}, \gamma_{fc}, \eta_{fc}, \eta_{hum}, \eta_{dehum}$), il setpoint $T_{mandata}$ e i parametri della Sezione 1.3 costituiscono i parametri strutturali del simulatore. Sono memorizzati nella *Knowledge* (file di configurazione condiviso `config/physics.yaml`, letto dalla libreria `thermoshift_core`) per consentire al *Planner* di eseguire simulazioni *what-if* coerenti con la fisica dell'ambiente.
+
+### 1.3 Grandezze Derivate, Modello di Carico e Modello di Potenza
+
+Le equazioni della Sezione 1.2 descrivono l'evoluzione di $T_{in,i}$ e $RH_{in}$. Le restanti grandezze osservabili dello stato $x(k)$ sono calcolate dal modello seguente, implementato una sola volta nella libreria condivisa e quindi identico per simulatore e *Planner*.
+
+**Interblocco igrostatico (banda morta).** Il CRAC integra un igrostato che inibisce fisicamente umidificazione e deumidificazione quando $RH_{in}$ è nella banda morta. I comandi ricevuti vengono trasformati nelle intensità effettive:
+
+$$u^{eff}_{hum}(k) = u_{hum}(k) \cdot \mathbb{1}\big[RH_{in}(k) < 40\%\big] \qquad u^{eff}_{dehum}(k) = u_{dehum}(k) \cdot \mathbb{1}\big[RH_{in}(k) > 55\%\big]$$
+
+Di conseguenza, quando $40\% \le RH_{in} \le 55\%$ umidificatore e deumidificatore non hanno né effetto sull'umidità né **consumo elettrico**, qualunque sia il comando ricevuto. L'interblocco è coerente con l'isteresi della Sezione 4.1: l'umidificatore attivato sotto la fascia $35\%\text{–}40\%$ si spegne al rientro sopra il $40\%$, e il deumidificatore attivato oltre la fascia $55\%\text{–}60\%$ si spegne al rientro sotto il $55\%$.
+
+**Modello di carico (code a fluido).** Con capacità nominale $\mu_i$ (job/s a piena frequenza) e coda massima $Q_{max,i}$:
+* arrivi instradati verso il rack: $\lambda_i(k) = w_{r,i}(k) \cdot \lambda_{in}(k)$;
+* capacità effettiva: $\mu^{eff}_i(k) = \mu_i \cdot f_{cpu,i}(k)$;
+* job serviti: $S_i(k) = \min\big(\mu^{eff}_i(k),\ \lambda_i(k) + Q_i(k)/\Delta t\big)$;
+* utilizzo: $U_i(k) = S_i(k) / \mu^{eff}_i(k) \in [0, 1]$, quindi il calore generato $\alpha_i U_i f_{cpu,i}$ è proporzionale al lavoro effettivamente svolto $S_i/\mu_i$;
+* coda: $Q_i(k+1) = \min\big(Q_{max,i},\ Q_i(k) + (\lambda_i(k) - S_i(k))\,\Delta t\big)$;
+* job scartati: $D_i(k) = \max\big(0,\ Q_i(k) + (\lambda_i(k) - S_i(k))\,\Delta t - Q_{max,i}\big)$.
+
+Vale la conservazione dei job a ogni passo (arrivati $=$ serviti $+$ variazione di coda $+$ scartati). Le migrazioni $N_{mig}$ spostano job dalla coda di $src$ a quella di $dst$ senza crearne né distruggerne.
+
+**Grandezze derivate del rack.**
+* Temperatura di uscita: $T_{out,i} = \min\Big(T_{out,max},\ T_{in,i} + \kappa_i \cdot \dfrac{U_i \cdot f_{cpu,i}}{\max(v_{fan,i} \cdot F_{ok,i},\ \epsilon)}\Big)$. Il salto termico cresce col carico e cala con il flusso d'aria della ventola; $\epsilon$ evita la divisione per zero quando la ventola è ferma.
+* Velocità ventola: $RPM_i = RPM_{max,i} \cdot v_{fan,i} \cdot F_{ok,i}$.
+
+**Modello di potenza** (in $\text{kW}$; i valori di targa $P_{\cdot,max}$ sono parametri):
+* server: $P_{srv,i} = P_{idle,i} + (P_{peak,i} - P_{idle,i}) \cdot U_i \cdot f_{cpu,i}$;
+* ventole dei rack (legge cubica dei ventilatori): $P_{fan,i} = P_{fan,max,i} \cdot v_{fan,i}^3 \cdot F_{ok,i}$;
+* compressore: $P_{comp} = P_{comp,max} \cdot p_{comp}$;
+* ventilatori CRAC: $P_{cfan} = P_{cfan,max} \cdot v_{crac}^3$;
+* umidificazione e deumidificazione, calcolate sulle intensità **effettive** e quindi nulle nella banda morta: $P_{hum} = P_{hum,max} \cdot u^{eff}_{hum}$, $P_{dehum} = P_{dehum,max} \cdot u^{eff}_{dehum}$;
+* serrande: $P_{fc} = P_{fc,max} \cdot a_{fc}$ (motore e ventilatore di immissione, trascurabile ma non nullo).
+
+Potenza IT: $P_{IT} = \sum_i P_{srv,i}$. Potenza di raffreddamento e trattamento aria: $P_{cool} = \sum_i P_{fan,i} + P_{comp} + P_{cfan} + P_{hum} + P_{dehum} + P_{fc}$. Le ventole dei rack sono conteggiate in $P_{cool}$ perché sono attuatori di raffreddamento governati dal manager: così il loro costo è visibile nel PUE.
+
+$$P_{tot} = P_{IT} + P_{cool} \qquad PUE = \frac{P_{tot}}{P_{IT}} \qquad P_{max} = \sum_i \big(P_{peak,i} + P_{fan,max,i}\big) + P_{comp,max} + P_{cfan,max} + \max(P_{hum,max}, P_{dehum,max}) + P_{fc,max}$$
+
+$P_{max}$ è il consumo massimo di targa usato per normalizzare $E_{save}(a)$ nella Sezione 5.2. Il massimo tra umidificatore e deumidificatore riflette il fatto che non sono mai attivi insieme.
 
 ---
 
@@ -208,13 +254,18 @@ L'intera piattaforma è realizzata come sistema a microservizi containerizzati o
 
 | Servizio / Container | Tecnologia | Ruolo nell'Architettura |
 | :--- | :--- | :--- |
-| **Simulatore Ambiente (`sim-datacenter`)** | Python | Implementa le equazioni termo-igrometriche dei 3 rack, CRAC, Free Cooling e Load Balancer, più i componenti *Probe* ed *Effector* |
+| **Simulatore Ambiente (`sim-datacenter`)** | Python (NumPy) | Integra a passi $\Delta t$ le equazioni termo-igrometriche dei 3 rack, CRAC, Free Cooling e Load Balancer (importate dalla libreria condivisa `thermoshift_core`) e ospita gli Slave locali con i componenti *Probe* (Monitor) ed *Effector* (Execute) |
 | **Iniettore di Incertezza (`sim-uncertainty`)** | Python | Genera tracce di traffico ($\lambda_{in}$), profili meteo ($T_{ext}, RH_{ext}$) e guasti alle ventole |
 | **Message Broker (`mosquitto`)** | Eclipse Mosquitto (MQTT) | Canale asincrono di comunicazione tra Slave locali e nodo Master |
 | **Ingestion Pipeline (`telegraf`)** | Telegraf | Sottoscrive i topic MQTT di telemetria ed eventi e li riversa automaticamente in InfluxDB |
 | **Knowledge Base (`influxdb`)** | InfluxDB | Database *time-series* centralizzato per serie storiche, metriche derivate e log di adattamento |
-| **Autonomic Master (`master-ap`)** | Python (o Java/Spring Boot) | Esegue periodicamente i moduli *Analyze* (caratteristiche indotte) e *Plan* (modello predittivo + utility function) |
+| **Autonomic Master (`master-ap`)** | Python (NumPy/SciPy) | Esegue periodicamente i moduli *Analyze* (caratteristiche indotte, regressioni su finestra mobile) e *Plan* (modello predittivo vettoriale + utility function), con strategie di controllo intercambiabili |
 | **Dashboard (`grafana`)** | Grafana | Visualizzazione in tempo reale di stato fisico, soglie, PUE, punteggio di utilità e interventi del Master |
+
+Tutti i componenti applicativi sono implementati in **Python**. Le scelte trasversali sono le seguenti:
+* **Single Source of Truth del modello fisico:** le equazioni della Sezione 1.2, il modello di potenza e i coefficienti fisici risiedono in un'unica libreria condivisa (`thermoshift_core`), installata sia in `sim-datacenter` (evoluzione reale dell'impianto) sia in `master-ap` (simulazioni *what-if* del *Planner*). In questo modo il simulatore e il modello predittivo non possono divergere.
+* **Calcolo vettoriale:** le equazioni sono scritte con NumPy in forma *broadcastable*, così lo stesso codice fa avanzare il singolo stato del simulatore e valuta in un'unica operazione l'intero insieme dei piani candidati $\mathcal{A}$. SciPy fornisce le regressioni su finestra mobile usate in *Analyze*.
+* **Struttura a oggetti di `master-ap`:** stato, disturbi e vettori di controllo sono modellati con `dataclasses` tipizzate. La decisione è incapsulata secondo lo **Strategy Pattern** (`ControlStrategy`), con due implementazioni intercambiabili da configurazione: la baseline reattiva a soglie fisse e il *Planner* predittivo basato su utility. Ciò consente il confronto della Sezione 7 a parità di infrastruttura.
 
 ### 6.2 Modulo di Simulazione e Scenari di Perturbazione
 

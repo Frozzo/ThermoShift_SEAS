@@ -1,0 +1,10 @@
+# I file di configurazione e gli script vengono montati in container Linux:
+# forziamo i fine riga LF anche su Windows per evitare errori di parsing.
+* text=auto eol=lf
+
+*.ps1   text eol=crlf
+
+*.docx  binary
+*.pdf   binary
+*.png   binary
+*.jpg   binary

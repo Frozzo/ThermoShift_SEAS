@@ -1,0 +1,30 @@
+# --- Ambiente e segreti ---
+.env
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Dati locali dei volumi Docker (se montati su cartella) ---
+data/
+*.log
+
+# --- IDE / OS ---
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+.DS_Store
+
+# --- File di lock di Office ---
+~$*
