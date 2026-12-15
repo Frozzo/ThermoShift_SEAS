@@ -29,13 +29,34 @@ services:
     environment:
       RUN_ID: ${RUN_ID:-dev}
       SIM_SPEEDUP: ${SIM_SPEEDUP:-1}
-      # disturbi costanti finché non arriva sim-uncertainty (step 1.4)
+      # disturbi iniziali (passo 0); dal passo 1 arrivano da sim-uncertainty
       SIM_LAMBDA_IN: ${SIM_LAMBDA_IN:-70}
       SIM_T_EXT: ${SIM_T_EXT:-20}
       SIM_RH_EXT: ${SIM_RH_EXT:-50}
       MQTT_HOST: mosquitto
       MQTT_BROKER_PORT: 1883
       THERMOSHIFT_PHYSICS_CONFIG: /app/config/physics.yaml
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ./config:/app/config:ro
+    restart: unless-stopped
+
+  # Iniettore di incertezza: meteo, traffico, guasti ventola (Spec §6.1, §6.2, step 1.4)
+  # Pilotato dal clock simulato pubblicato da sim-datacenter su thermoshift/sim/clock.
+  sim-uncertainty:
+    build:
+      context: .
+      dockerfile: sim-uncertainty/Dockerfile
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    environment:
+      RUN_ID: ${RUN_ID:-dev}
+      SCENARIO: ${SCENARIO:-baseline}
+      SEED: ${SEED:-}
+      SCENARIOS_DIR: /app/config/scenarios
+      MQTT_HOST: mosquitto
+      MQTT_BROKER_PORT: 1883
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
       - ./config:/app/config:ro
@@ -122,7 +143,7 @@ services:
       - .:/workspace
     environment:
       # i sorgenti montati hanno precedenza sul pacchetto installato nell'immagine
-      PYTHONPATH: /workspace/shared/thermoshift_core/src:/workspace/sim-datacenter/src
+      PYTHONPATH: /workspace/shared/thermoshift_core/src:/workspace/sim-datacenter/src:/workspace/sim-uncertainty/src
       THERMOSHIFT_PHYSICS_CONFIG: /workspace/config/physics.yaml
 
 volumes:

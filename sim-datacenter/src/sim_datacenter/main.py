@@ -13,7 +13,7 @@ import signal
 import threading
 import time
 
-from thermoshift_core import ControlVector, load_params
+from thermoshift_core import ControlVector, load_params, topics
 from thermoshift_core.messaging import connect_with_retry, create_client
 
 from sim_datacenter.config import SimConfig
@@ -37,7 +37,10 @@ def main() -> None:
     client = create_client(f"sim-datacenter-{cfg.run_id}")
     runner = SimulationRunner(
         plant, slaves,
-        publish=lambda topic, payload: client.publish(topic, payload, qos=0),
+        # QoS 1 for the simulated clock (a lost tick would skip a disturbance update),
+        # QoS 0 for telemetry (the next sample supersedes a lost one)
+        publish=lambda topic, payload: client.publish(
+            topic, payload, qos=1 if topic == topics.SIM_CLOCK else 0),
         run_id=cfg.run_id,
     )
 
@@ -46,9 +49,10 @@ def main() -> None:
             log.error("MQTT connection refused: %s", reason_code)
             return
         # (re)subscribe on every (re)connection: subscriptions do not survive a clean session
-        for topic in runner.command_topics:
+        for topic in runner.subscriptions:
             c.subscribe(topic, qos=1)
-        log.info("subscribed to %d command topics", len(runner.command_topics))
+        log.info("subscribed to %d command topics + simulation inputs (disturbances, faults)",
+                 len(runner.command_topics))
 
     client.on_connect = on_connect
     client.on_message = lambda _c, _u, msg: runner.handle_message(msg.topic, msg.payload)

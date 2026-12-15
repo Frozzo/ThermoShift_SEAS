@@ -208,8 +208,8 @@ ThermoShift_SEAS/
 - **Commit:** `feat(knowledge): telegraf ingestion, influxdb buckets and provisioned grafana`
 
 ### Step 1.4 — `sim-uncertainty`: disturbi base e iniezione guasti
-- [ ] **Prerequisiti:** chiudere **[P8]**.
-- [ ] **Cosa implementa**
+- [x] **Prerequisiti:** **[P8]** chiuso (Spec §6.2).
+- [x] **Cosa implementa** (in aggiunta: sincronizzazione sul clock simulato `thermoshift/sim/clock` al posto di un periodo proprio; segnali con gradini e deriva lenta, già pronti per gli scenari dello step 2.7; bucket *ground truth* `simulation` per i KPI)
   - `profiles.py`: profilo meteo diurno sinusoidale ($T_{ext}$, $RH_{ext}$ in controfase) con rumore gaussiano; traffico $\lambda_{in}$ stazionario con rumore e seed riproducibile.
   - `scenario.py` + `config/scenarios/baseline.yaml` e `fan_fault.yaml`: uno scenario è una sequenza temporale di profili ed eventi (es. `at: 600s, fault: {rack: 2, mode: silent}`).
   - Pubblica su `thermoshift/sim/disturbances` e `thermoshift/sim/faults`. `sim-datacenter` li riceve e smette di usare i disturbi costanti.
@@ -469,7 +469,7 @@ Ogni punto ha una **proposta**: se va bene la confermiamo, altrimenti ne discuti
 | **P5** ✅ | 1.3 | Come scrive il Master le metriche e i piani (Metrics & Scores, Adaptation)? | **DECISO.** Il Master **pubblica su MQTT** (`thermoshift/analysis/*`, `thermoshift/adaptation/*`) e **Telegraf è l'unico scrittore** di InfluxDB; il Master usa il DB solo in lettura. Instradamento: `telemetry/#` → bucket `telemetry`; `events/#`, `alerts/#`, `analysis/#` → `analysis`; `adaptation/#` → `adaptation`. Spec §2.2 aggiornata (topic, bucket, motivazioni). |
 | **P6** | 2.2 | Dimensione di $\mathcal{A}$: il prodotto cartesiano completo di tutti i controlli per 3 rack esplode (milioni di piani). | Profili per rack predefiniti (es. {eco, normal, boost} per la coppia $f_{cpu}, v_{fan}$) e preset di routing, con potatura da Analyze. Obiettivo: circa 10⁴–10⁵ piani, valutabili in meno di 100 ms con NumPy. |
 | **P7** | 2.1 | La Spec valuta solo $k+1$. Con inerzie termiche $\tau_i$ grandi, un passo può essere troppo poco per "vedere" l'effetto di un'azione. | Implementare il Predictor con orizzonte H configurabile (rollout a comando costante, H=1 di default come da Spec) e valutare H>1 nello step 3.5. |
-| **P8** | 1.4 | Il guasto ventola è segnalato dal flag $F_{ok}=0$ oppure è "silenzioso"? Se il flag è sempre corretto, la diagnostica di coerenza diventa banale. | Due modalità di guasto: `reported` ($F_{ok}=0$ pubblicato) e `silent` (ventola bloccata, RPM a 0 ma flag ancora a 1), così la diagnostica della Spec §4.2 ha un vero ruolo. |
+| **P8** ✅ | 1.4 | Il guasto ventola è segnalato dal flag $F_{ok}=0$ oppure è "silenzioso"? Se il flag è sempre corretto, la diagnostica di coerenza diventa banale. | **DECISO.** Due modalità: `reported` (ventola bloccata, `fan_ok = 0` pubblicato) e `silent` (ventola bloccata, RPM a 0, ma `fan_ok` resta 1: rilevabile solo dalla diagnostica di coerenza). In entrambe la fisica usa $F_{ok}=0$. Evento `repair` per il ripristino. Spec §6.2 aggiornata, insieme alla sincronizzazione dei disturbi sul clock simulato e al bucket *ground truth* `simulation`. |
 
 ---
 

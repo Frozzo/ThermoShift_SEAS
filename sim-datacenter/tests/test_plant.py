@@ -50,10 +50,11 @@ def test_update_control_rejects_unknown_fields(plant):
 
 def test_disturbances_and_fan_fault_are_applied(plant):
     plant.set_disturbances(Disturbances(lambda_in=10.0, t_ext=35.0, rh_ext=80.0))
-    plant.set_fan_ok(2, False)
+    plant.inject_fan_fault(2, "reported")
     snap = plant.tick()
     assert snap.disturbances.t_ext == 35.0
     assert snap.state.fan_ok == (1, 0, 1)
+    assert snap.fan_ok_reported == (1, 0, 1)
     assert float(snap.obs.fan_rpm[1]) == 0.0
 
 

@@ -45,7 +45,9 @@ class RackSlave(Slave):
             "cpu_util": rnd(obs.util[i]),
             "queue_len": rnd(snap.state.queue[i], 3),
             "fan_rpm": rnd(obs.fan_rpm[i], 1),
-            "fan_ok": int(snap.state.fan_ok[i]),
+            # the probe publishes the REPORTED flag: during a "silent" fault it stays 1
+            # while fan_rpm drops to 0 (Spec §6.2, P8)
+            "fan_ok": int(snap.fan_ok_reported[i]),
             "f_cpu": rnd(snap.control.f_cpu[i]),
             "v_fan": rnd(snap.control.v_fan[i]),
             "arrivals": rnd(obs.arrivals[i]),

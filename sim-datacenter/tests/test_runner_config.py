@@ -11,13 +11,14 @@ from thermoshift_core import topics
 from sim_datacenter.config import SimConfig
 
 
-def test_tick_publishes_one_message_per_slave(runner, bus):
+def test_tick_publishes_one_message_per_slave_then_clock(runner, bus):
     runner.tick()
     published = [t for t, _ in bus.messages]
     assert published == [
         topics.TELEMETRY_LOADBALANCER,
         topics.telemetry_rack(1), topics.telemetry_rack(2), topics.telemetry_rack(3),
         topics.TELEMETRY_CRAC, topics.TELEMETRY_FREECOOLING, topics.TELEMETRY_FACILITY,
+        topics.SIM_CLOCK,
     ]
     assert all(json.loads(p)["run_id"] == "test-run" for _, p in bus.messages)
 

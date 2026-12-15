@@ -34,6 +34,9 @@ class PlantSnapshot:
     disturbances: Disturbances # disturbances during step k
     obs: Observation           # derived quantities of step k (unbatched arrays)
     dropped_total: tuple[float, float, float]  # cumulative dropped jobs per rack
+    # fan integrity flag as REPORTED by the probe; differs from state.fan_ok
+    # (physical) during a "silent" fault (Spec §6.2, P8)
+    fan_ok_reported: tuple[int, int, int] = (1, 1, 1)
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,7 @@ class Plant:
         self._disturbances = disturbances
         self._k = 0
         self._dropped_total = np.zeros(N_RACKS)
+        self._fan_reported = np.array(self._state.fan_ok, dtype=float)
         self._last: PlantSnapshot | None = None
 
     # ------------------------------------------------------------------ #
@@ -111,14 +115,31 @@ class Plant:
         with self._lock:
             self._disturbances = disturbances
 
-    def set_fan_ok(self, rack_id: int, ok: bool) -> None:
-        """Physical fan integrity of a rack (used by the fault injector, step 1.4)."""
+    FAULT_MODES = ("reported", "silent")
+
+    def inject_fan_fault(self, rack_id: int, mode: str) -> None:
+        """Block the fan of a rack (Spec §6.2, P8).
+
+        Physically the fan stops in both modes (F_ok = 0 in the thermal equation,
+        RPM = 0). ``reported``: the probe publishes fan_ok = 0. ``silent``: the
+        probe keeps publishing fan_ok = 1, only the coherence diagnostics can tell.
+        """
+        if mode not in self.FAULT_MODES:
+            raise ValueError(f"fault mode must be one of {self.FAULT_MODES}, got {mode!r}")
+        self._set_fan(rack_id, physical=0.0, reported=0.0 if mode == "reported" else 1.0)
+
+    def repair_fan(self, rack_id: int) -> None:
+        """Restore both the physical fan and the reported flag."""
+        self._set_fan(rack_id, physical=1.0, reported=1.0)
+
+    def _set_fan(self, rack_id: int, physical: float, reported: float) -> None:
         if not 1 <= rack_id <= N_RACKS:
             raise ValueError(f"rack_id must be in 1..{N_RACKS}")
         with self._lock:
             fan_ok = np.array(self._state.fan_ok, dtype=float)
-            fan_ok[rack_id - 1] = 1.0 if ok else 0.0
+            fan_ok[rack_id - 1] = physical
             self._state = replace(self._state, fan_ok=fan_ok)
+            self._fan_reported[rack_id - 1] = reported
 
     # ------------------------------------------------------------------ #
     # Simulation
@@ -140,6 +161,7 @@ class Plant:
                 disturbances=dist_k,
                 obs=result.obs,
                 dropped_total=tuple(float(v) for v in self._dropped_total),
+                fan_ok_reported=tuple(int(v) for v in self._fan_reported),
             )
             self._state = result.next_state
             self._k += 1

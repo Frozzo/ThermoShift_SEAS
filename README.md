@@ -44,15 +44,25 @@ docker compose --profile test build tests               # solo se cambiano le di
 | :--- | :--- | :--- |
 | `mosquitto` | 1883 | ✅ step 1.0 |
 | `sim-datacenter` | — | ✅ step 1.2 |
+| `sim-uncertainty` | — | ✅ step 1.4 |
 | `influxdb` | 8086 → http://localhost:8086 (`admin` / `thermoshift-dev`) | ✅ step 1.3 |
 | `telegraf` | — | ✅ step 1.3 |
 | `grafana` | 3000 → http://localhost:3000 (vista senza login; admin: `admin` / `thermoshift`) | ✅ step 1.3 |
 | `tests` (profilo `test`) | — | ✅ step 1.1 |
-| `sim-uncertainty`, `master-ap` | — | in arrivo (vedi roadmap) |
+| `master-ap` | — | in arrivo (vedi roadmap) |
 
 Le credenziali sono **solo di sviluppo** e si cambiano in `.env`. Il token InfluxDB viene impostato solo al primo avvio: per cambiarlo serve `docker compose down -v`, che cancella i dati.
 
-Per accelerare la simulazione (es. 10× il tempo reale): `$env:SIM_SPEEDUP="10"; docker compose up -d sim-datacenter`.
+## Eseguire uno scenario
+
+Gli scenari sono in [config/scenarios/](config/scenarios/) (`baseline`, `fan_fault`). Esempio: guasto ventola, accelerato 20×, con un run_id dedicato:
+
+```powershell
+$env:SCENARIO="fan_fault"; $env:SIM_SPEEDUP="20"; $env:RUN_ID="prova-guasto"
+docker compose up -d sim-datacenter sim-uncertainty
+```
+
+In Grafana seleziona il run dal menu **Run**. Per tornare ai valori predefiniti, apri un nuovo terminale (o `Remove-Item Env:SCENARIO, Env:SIM_SPEEDUP, Env:RUN_ID`) e ripeti `docker compose up -d sim-datacenter sim-uncertainty`.
 
 ## Arresto
 

@@ -36,6 +36,12 @@ ANALYSIS_METRICS = f"{ROOT}/analysis/metrics"
 ADAPTATION_ALL = f"{ROOT}/adaptation/#"
 ADAPTATION_PLAN = f"{ROOT}/adaptation/plan"
 
+# --- Simulation-internal topics (the Master must NOT subscribe to these) -----
+SIM_CLOCK = f"{ROOT}/sim/clock"                  # sim-datacenter -> sim-uncertainty, every step
+SIM_DISTURBANCES = f"{ROOT}/sim/disturbances"    # sim-uncertainty -> sim-datacenter
+SIM_FAULTS = f"{ROOT}/sim/faults"                # sim-uncertainty -> sim-datacenter
+SIM_CONTROL = f"{ROOT}/sim/control"              # run control (step 3.2)
+
 # --- Knowledge routing (P5): Telegraf is the only writer of InfluxDB ---------
 # topic filter -> InfluxDB bucket (Spec §2.2). Checked against telegraf.conf by tests.
 BUCKET_ROUTING = {
@@ -44,12 +50,10 @@ BUCKET_ROUTING = {
     ALERTS_ALL: "analysis",
     ANALYSIS_ALL: "analysis",
     ADAPTATION_ALL: "adaptation",
+    # ground truth of the simulation, for evaluation only (the Master never reads it)
+    SIM_DISTURBANCES: "simulation",
+    SIM_FAULTS: "simulation",
 }
-
-# --- Simulation-internal topics (the Master must NOT subscribe to these) -----
-SIM_DISTURBANCES = f"{ROOT}/sim/disturbances"
-SIM_FAULTS = f"{ROOT}/sim/faults"
-SIM_CONTROL = f"{ROOT}/sim/control"
 
 
 def _check_rack(rack_id: int) -> int:

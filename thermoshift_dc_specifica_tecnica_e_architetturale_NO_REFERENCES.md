@@ -163,6 +163,7 @@ All'interno della *Knowledge* condivisa, i dati sono organizzati in tre livelli 
 | `telemetry/#` | `telemetry` |
 | `events/#`, `alerts/#`, `analysis/#` | `analysis` |
 | `adaptation/#` | `adaptation` |
+| `sim/disturbances`, `sim/faults` | `simulation` (*ground truth* per la valutazione; non letto dal Master, Sezione 6.2) |
 
 Il Master usa InfluxDB **solo in lettura**. Questa scelta comporta tre vantaggi:
 * tutti i componenti scrivono nello stesso modo e nessuno, a parte Telegraf, dipende dalle credenziali o dal formato del database;
@@ -291,6 +292,21 @@ Il simulatore separa le proprietà fisiche (`NetworkProperties`), i parametri te
 * **Scenario Picco di Traffico + Ondata di Calore:** aumento a gradino di $\lambda_{in}$ combinato con $T_{ext}$ elevata; testa il bilanciamento proattivo dei job tra i rack e la modulazione del compressore CRAC.
 * **Scenario Criticità Igrometrica Esterna:** aria esterna molto secca ($RH_{ext} < 25\%$) o molto umida ($RH_{ext} > 75\%$); verifica che il modulo *Analyze* inibisca il *free cooling* sfavorevole e che il CRAC mantenga $RH_{in}$ entro i limiti di sicurezza.
 * **Scenario Guasto Ventola (Hardware Fault):** blocco improvviso della ventola su uno dei rack ($F_{ok,i} = 0$); verifica la diagnostica di coerenza in *Analyze*, il blocco dell'invio di nuovi job al rack guasto, la migrazione dei task attivi e l'eventuale *CPU throttling* preventivo.
+
+**Modalità di guasto della ventola.** In entrambe le modalità la ventola si blocca *fisicamente*: nell'equazione termica (Sezione 1.2) $F_{ok,i} = 0$, il raffreddamento della ventola si annulla e $RPM_i = 0$. Le modalità differiscono per ciò che riporta la sonda `getRackTelemetry()`:
+
+| Modalità | Flag `fan_ok` pubblicato | RPM pubblicati | Come lo rileva il Master |
+| :--- | :--- | :--- | :--- |
+| `reported` | $0$ (il guasto è autodiagnosticato dall'hardware) | $0$ | immediatamente dal flag |
+| `silent` | **resta $1$** (sensore di stato guasto o non disponibile) | $0$ | solo tramite la **diagnostica di coerenza** (Sezione 4.2): RPM misurati incoerenti con la velocità comandata $v_{fan,i}$ e riscaldamento incoerente con il carico $U_i$ |
+
+La modalità `silent` è quella che rende significativa la diagnostica di coerenza di *Analyze*: senza di essa il rilevamento si ridurrebbe alla lettura di un flag. Un evento di riparazione (`repair`) ripristina sia la ventola fisica sia il flag.
+
+**Disturbi sincronizzati con il tempo simulato.** L'iniettore di incertezza non usa un proprio orologio. A ogni passo il simulatore pubblica il proprio tempo su `thermoshift/sim/clock`, e l'iniettore risponde su `thermoshift/sim/disturbances` con i disturbi del passo successivo; gli eventi di guasto vanno su `thermoshift/sim/faults`. In questo modo:
+* gli eventi di uno scenario accadono esattamente all'istante simulato previsto, qualunque sia `SIM_SPEEDUP` o l'ordine di avvio dei container;
+* il rumore dei profili è una funzione deterministica di (`seed`, passo $k$), quindi un run è riproducibile anche se l'iniettore viene riavviato.
+
+I topic `thermoshift/sim/*` sono **interni alla simulazione**: il Master non li sottoscrive. Disturbi e guasti vengono comunque registrati come **verità di riferimento** (*ground truth*) nel bucket InfluxDB `simulation`, che il Master non legge. Servono solo alla valutazione: ad esempio, il tempo di rilevamento di un guasto (Sezione 7) si misura rispetto all'istante reale di iniezione.
 
 **Gestione del tempo di simulazione.** Il tempo simulato e il tempo reale sono separati da due parametri:
 * **passo simulato $\Delta t$** (`simulation.dt` in `config/physics.yaml`, default $5\,\text{s}$): è il $\Delta t$ delle equazioni della Sezione 1.2. Appartiene al modello fisico, quindi è lo stesso per simulatore e *Planner*;

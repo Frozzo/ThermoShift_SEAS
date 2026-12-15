@@ -30,7 +30,7 @@ Il *Planner* predittivo con utility function **non** fa parte di questa iterazio
 | 1.1 | Libreria condivisa `thermoshift_core` | ✅ completato e verificato (45 test) |
 | 1.2 | `sim-datacenter`: Plant e Slave | ✅ completato e verificato (44 test + integrazione MQTT) |
 | 1.3 | Knowledge: Telegraf → InfluxDB → Grafana | ✅ completato e verificato (7 test di coerenza + pipeline end-to-end) |
-| 1.4 | `sim-uncertainty`: disturbi e guasti | ⏳ da fare |
+| 1.4 | `sim-uncertainty`: disturbi e guasti | ✅ completato e verificato (30 + 17 test, scenario `fan_fault` dal vivo) |
 | 1.5 | `master-ap`: loop MAPE e baseline reattiva | ⏳ da fare |
 | 1.6 | Analyze v1: trend, disaster horizon, diagnostica ventole | ⏳ da fare |
 | 1.7 | Fallback Safety-First + test di accettazione | ⏳ da fare |
@@ -113,7 +113,8 @@ Per ogni componente sono indicati: **ruolo MAPE-K**, **che cosa fa**, **che cosa
 | `thermoshift/alerts/safety` | Analyze → Plan / Knowledge | allarmi critici | 1.6 |
 | `thermoshift/analysis/metrics` | Master → Knowledge | caratteristiche indotte ($dT/dt$, $DH_T$, ...) | 1.6 |
 | `thermoshift/adaptation/plan` | Master → Knowledge | piano deciso, strategia, flag emergenza | 1.5 |
-| `thermoshift/sim/disturbances`, `thermoshift/sim/faults` | sim-uncertainty → Plant | disturbi e guasti (**interni alla simulazione**) | 1.4 |
+| `thermoshift/sim/clock` | sim-datacenter → sim-uncertainty | tempo simulato a fine passo (`step`, `sim_time`, `dt`), **interno alla simulazione** | 1.4 |
+| `thermoshift/sim/disturbances`, `thermoshift/sim/faults` | sim-uncertainty → Plant | disturbi del passo successivo e guasti, **interni alla simulazione** (registrati come ground truth nel bucket `simulation`) | 1.4 |
 
 **Verifica.**
 ```powershell
@@ -267,20 +268,82 @@ Tutti i payload sono **piatti**, senza liste né oggetti annidati, come richiest
 | | |
 | :--- | :--- |
 | **Ruolo MAPE-K** | Sorgente dei **disturbi** $d(k)$ (Spec §1.1), esterna al loop di controllo |
-| **Tecnologia** | Container Python 3.12 con NumPy e `paho-mqtt` |
-| **Stato** | ⏳ Step 1.4 |
+| **Tecnologia** | Container `python:3.12-slim` ([../sim-uncertainty/Dockerfile](../sim-uncertainty/Dockerfile)), pacchetto `sim_uncertainty` + `thermoshift_core` |
+| **Configurazione** | `SCENARIO` (nome in `config/scenarios/` o percorso di un YAML, default `baseline`), `SEED` (opzionale, sostituisce quello dello scenario), `RUN_ID`, `LOG_LEVEL` |
+| **Stato** | ✅ Step 1.4 (30 unit test + verifica di integrazione) |
 
-**Che cosa fa.** Genera ciò che il sistema **non controlla**: il meteo esterno ($T_{ext}$, $RH_{ext}$), il traffico in ingresso ($\lambda_{in}$) e i guasti alle ventole. Lo fa seguendo uno **scenario** descritto in YAML (`config/scenarios/*.yaml`), così ogni esperimento è ripetibile.
+**Che cosa fa.** Genera ciò che il sistema **non controlla**: il meteo esterno ($T_{ext}$, $RH_{ext}$), il traffico in ingresso ($\lambda_{in}$) e i guasti alle ventole. Lo fa seguendo uno **scenario** descritto in YAML ([../config/scenarios/](../config/scenarios/)), così ogni esperimento è ripetibile.
 
-**Che cosa esegue.** Un processo Python (`python -m sim_uncertainty.main`) che:
-* carica lo scenario indicato da `SCENARIO` (in questa iterazione: `baseline`, `fan_fault`, `stress_test`) e inizializza il generatore casuale con `SEED`;
-* a ogni periodo calcola i profili: meteo diurno sinusoidale con $T_{ext}$ e $RH_{ext}$ in controfase più rumore gaussiano, e traffico stazionario con rumore;
-* pubblica i valori su `thermoshift/sim/disturbances`;
-* agli istanti previsti dallo scenario pubblica gli eventi di guasto su `thermoshift/sim/faults`, in due modalità:
-  * `reported`: la ventola si ferma e lo Slave pubblica $F_{ok}=0$;
-  * `silent`: la ventola si ferma ma il flag resta 1. Solo la diagnostica di coerenza del Master (§3.8) può accorgersene.
+**Sincronizzazione sul tempo simulato** (Spec §6.2). L'iniettore **non ha un proprio orologio**: è pilotato dal simulatore.
 
-**Verifica.** Unit test dei profili (periodicità, limiti fisici, stesso seed → stessa sequenza). In Grafana $T_{ext}$ e $RH_{ext}$ oscillano; con `SCENARIO=fan_fault` la temperatura del rack guasto sale.
+```text
+sim-datacenter                      mosquitto                     sim-uncertainty
+     │ fine passo k                     │                                │
+     ├── thermoshift/sim/clock ────────►├───────────────────────────────►│ {step:k, sim_time:t_k, dt}
+     │   (QoS 1)                        │                                │ calcola d(k+1) a t_k + dt
+     │                                  │◄── thermoshift/sim/disturbances┤ {step:k+1, lambda_in, t_ext, rh_ext}
+     │◄─────────────────────────────────┤◄── thermoshift/sim/faults ─────┤ solo se un evento scade a t_k + dt
+     │ passo k+1 usa d(k+1)              │                                │
+```
+
+Un evento a `at_s: 600` accade quindi **esattamente** al passo con `sim_time = 600`, qualunque sia `SIM_SPEEDUP` e chiunque parta per primo. Se il simulatore riparte da zero (il tempo simulato torna indietro), l'iniettore ricomincia lo scenario dall'inizio e gli eventi vengono riapplicati.
+
+**Che cosa esegue.** Il processo `python -m sim_uncertainty.main`:
+1. carica e **valida** lo scenario. Il parsing è rigoroso: una chiave sconosciuta, per esempio un refuso come `amplitde`, è un errore e non un esperimento silenziosamente diverso;
+2. si iscrive a `thermoshift/sim/clock` e a ogni messaggio ([injector.py](../sim-uncertainty/src/sim_uncertainty/injector.py)):
+   * calcola e pubblica i disturbi del passo successivo;
+   * pubblica gli eventi di guasto o riparazione il cui istante è arrivato.
+
+**Modello dei segnali** ([profiles.py](../sim-uncertainty/src/sim_uncertainty/profiles.py)). Ogni segnale è la somma di componenti configurabili, poi limitata ai valori fisici:
+
+| Componente | Parametri YAML | Uso tipico |
+| :--- | :--- | :--- |
+| media | `mean` | livello di base |
+| ciclo giornaliero (coseno) | `amplitude`, `peak_hour`, `period_s` | $T_{ext}$ massima alle 15, $RH_{ext}$ massima all'alba |
+| variazioni a gradino (con rampa) | `steps: [{at_s, delta, ramp_s}]` | picco di traffico, ondata di calore (step 2.7) |
+| deriva lenta | `drift_std` | variazioni casuali e lisce (somma di 4 sinusoidi con periodi tra 20 min e 2 h) |
+| rumore bianco | `noise_std` | fluttuazione a ogni passo |
+| limiti | `min_value`, `max_value` | oltre ai limiti fisici (RH in [0, 100], $\lambda \ge 0$) |
+
+**Riproducibilità:** deriva e rumore sono funzioni deterministiche di (`seed`, segnale, passo $k$). Lo stesso seed produce sempre gli stessi valori, anche dopo un riavvio dell'iniettore o valutando i passi in ordine diverso.
+
+**Scenari disponibili** (step 1.4):
+
+| Scenario | Clima e traffico | Eventi |
+| :--- | :--- | :--- |
+| [baseline](../config/scenarios/baseline.yaml) | $T_{ext}$ 11–21 °C (massimo alle 15), $RH_{ext}$ 43–67 % (massimo alle 4), $\lambda_{in} \approx 70$ job/s; il run inizia alle 8:00 | nessuno |
+| [fan_fault](../config/scenarios/fan_fault.yaml) | come baseline | guasto **silent** della ventola del rack 2 a $t = 600$ s, riparazione a $t = 3600$ s |
+
+**Modalità di guasto (P8):**
+* `reported`: la ventola si blocca e la sonda pubblica `fan_ok = 0`;
+* `silent`: la ventola si blocca (fisica con $F_{ok}=0$, RPM a 0) ma la sonda continua a pubblicare `fan_ok = 1`. Solo la diagnostica di coerenza del Master (§3.8, step 1.6) può accorgersene.
+
+In `sim-datacenter` il Plant tiene separati l'integrità **fisica** della ventola (usata dall'equazione termica) e il flag **riportato** (pubblicato dalla sonda).
+
+**Verità di riferimento.** Disturbi e guasti, che sono interni alla simulazione, vengono registrati anche nel bucket InfluxDB `simulation` (measurement `disturbances` e `faults`, con tag `run_id`, `scenario`, `action`, `mode`). Il Master **non** legge questo bucket: serve solo alla valutazione, per esempio a misurare il tempo di rilevamento di un guasto rispetto all'istante reale.
+
+**Verifica.**
+* Unit test: `docker compose --profile test run --rm tests pytest sim-uncertainty -v`. Sono 30 test:
+  * ciclo giornaliero e periodicità;
+  * gradini con rampa;
+  * stesso seed → stessi valori, seed diverso → valori diversi;
+  * indipendenza dall'ordine di valutazione;
+  * statistiche del rumore;
+  * deriva liscia (autocorrelazione > 0.98, pendenza entro il limite analitico);
+  * limiti;
+  * scenari forniti validi;
+  * 8 casi di YAML non valido rifiutati;
+  * eventi emessi una sola volta all'istante giusto e riemessi dopo un riavvio del simulatore.
+* In `sim-datacenter`, 17 nuovi test:
+  * modalità di guasto `silent` e `reported` (stessa fisica, flag diverso) e riparazione;
+  * pubblicazione del clock;
+  * applicazione di disturbi e guasti;
+  * 8 casi di input non valido rifiutati senza effetti.
+* Integrazione (`SCENARIO=fan_fault`, `SIM_SPEEDUP=20`, `RUN_ID=it-1.4`):
+  * i disturbi variano a ogni passo con il `step` successivo a quello del clock;
+  * il guasto arriva **a t = 600 s esatti**: la telemetria del rack 2 mostra `fan_ok = 1`, `fan_rpm = 0`;
+  * senza controllore $T_{in,2}$ passa da 23.2 °C (t = 595 s) a 30.6 °C (900 s), **35.8 °C (1200 s)** e 41.9 °C (1800 s), mentre i rack 1 e 3 restano stabili (23–25 °C). È proprio la situazione che il Master dovrà gestire dagli step 1.5–1.7;
+  * il guasto è registrato nel bucket `simulation` con `sim_time = 600`, `action = fail`, `mode = silent`.
 
 ---
 
@@ -301,6 +364,7 @@ Tutti i payload sono **piatti**, senza liste né oggetti annidati, come richiest
 | `telegraf-telemetry` | `thermoshift/telemetry/#` | `telemetry` | ultimo livello del topic: `loadbalancer`, `crac`, `freecooling`, `facility`; per `telemetry/rack/{id}` il measurement è `rack` | `run_id`; per i rack anche `rack_id` (dal topic) |
 | `telegraf-analysis` | `thermoshift/events/#`, `alerts/#`, `analysis/#` | `analysis` | `symptoms`, `safety`, `metrics` | `run_id` |
 | `telegraf-adaptation` | `thermoshift/adaptation/#` | `adaptation` | `plan` | `run_id` |
+| `telegraf-simulation` (step 1.4) | `thermoshift/sim/disturbances`, `sim/faults` | `simulation` | `disturbances`, `faults` | `run_id`, `scenario`, `action`, `mode` |
 
 * **Parser `json_v2`:** ogni campo numerico del JSON diventa un *field* InfluxDB. `run_id` diventa un *tag*, così si possono filtrare e confrontare run diversi. `rack_id` e `resource` vengono scartati perché ripetono informazioni già presenti nel tag e nel measurement.
 * **Timestamp:** tempo reale di ingestione (decisione P3). Il tempo simulato è nel field `sim_time`.
@@ -324,6 +388,7 @@ Tutti i payload sono **piatti**, senza liste né oggetti annidati, come richiest
 | `telemetry` | Measurements & Events | Slave | Master, Grafana | `rack` (tag `rack_id`), `crac`, `freecooling`, `loadbalancer`, `facility` |
 | `analysis` | Metrics & Scores (+ sintomi e allarmi) | Master (Analyze) | Master, Grafana | `metrics`, `symptoms`, `safety` (dallo step 1.6) |
 | `adaptation` | Adaptation Data Model | Master (Plan) | Master (memoria del ciclo precedente), Grafana | `plan` (dallo step 1.5) |
+| `simulation` (step 1.4) | *Ground truth* della simulazione (non è Knowledge del Master) | sim-uncertainty | solo valutazione (KPI), Grafana; **mai il Master** | `disturbances`, `faults` |
 
 Tutti i bucket hanno retention infinita: i run vanno conservati per i benchmark (Sezione 7 della Spec).
 
@@ -459,10 +524,11 @@ I sotto-componenti, uno per package Python:
 **Che cosa esegue.**
 * `docker compose --profile test run --rm tests` lancia `pytest` sui percorsi elencati in `pytest.ini`:
   * `shared/thermoshift_core/tests`, 45 test;
-  * `sim-datacenter/tests`, 44 test;
+  * `sim-datacenter/tests`, 61 test (44 dello step 1.2 + 17 su guasti, clock e disturbi dello step 1.4);
+  * `sim-uncertainty/tests`, 30 test;
   * `tests/test_infrastructure.py`, 7 test. Senza avviare lo stack, controllano che la configurazione resti coerente con il codice: l'instradamento topic → bucket di Telegraf coincide con `topics.BUCKET_ROUTING`; ogni topic di telemetria ha esattamente una regola di parsing; i bucket usati esistono; lo script di init ha fine riga LF; i pannelli Grafana usano la datasource provisionata; Telegraf e Grafana hanno lo stesso token di InfluxDB.
 
-  Nei prossimi step si aggiungono i test di `sim-uncertainty/` e `master-ap/` e, nello step 1.7, il test di integrazione `tests/integration/test_iteration1.py`.
+  Totale attuale: **143 test**. Nei prossimi step si aggiungono i test di `master-ap/` e, nello step 1.7, il test di integrazione `tests/integration/test_iteration1.py`.
 * **Codice sempre aggiornato senza ricostruire:** il repository è montato in `/workspace` e `PYTHONPATH` punta ai sorgenti montati, che hanno la precedenza sul pacchetto installato nell'immagine. L'immagine va ricostruita (`docker compose --profile test build tests`) solo quando cambiano le dipendenze nel `pyproject.toml`.
 * `THERMOSHIFT_PHYSICS_CONFIG=/workspace/config/physics.yaml`: i test usano lo stesso file di parametri dei servizi.
 * Grazie al profilo `test`, il servizio non parte con un normale `docker compose up`.
@@ -508,3 +574,4 @@ docker compose --profile test run --rm tests pytest tests/integration/test_itera
 | 1.1 | 2026-12-15 | Libreria `thermoshift_core` (models, params, workload, power, physics, topics, messaging), `config/physics.yaml` calibrato, servizio compose `tests` (profilo `test`), `pytest.ini`, `.dockerignore`. **Verifica:** 45/45 test superati. Due difetti emersi dai test e corretti nel codice: (1) `sanitized()` ora conserva le proporzioni dei pesi di routing; (2) la coda è limitata a ≥ 0 per evitare residui negativi da arrotondamento. Nota ambiente: durante la prima build `containerd` di Docker Desktop si è chiuso con un *bus error*; dopo un riavvio pulito (`wsl --shutdown`) la build è andata a buon fine. |
 | 1.2 | 2026-12-15 | **P3 deciso** (Spec §6.2: $\Delta t$ = 5 s simulati, `SIM_SPEEDUP`, `sim_time`). `sim-datacenter`: Plant thread-safe, 7 Slave (LB, Rack 1–3, CRAC, Free Cooling + contatore `facility`, nuovo topic `telemetry/facility` aggiunto alla Spec §2.2), Runner, `main.py` con cadenza su orologio monotono e arresto pulito su SIGTERM; servizio compose `sim-datacenter`. **Verifica:** 89/89 test (45 core + 44 sim). Integrazione: telemetria dei 7 touchpoint ricevuta; comando CRAC e ventola → $T_{in,2}$ da 23.83 a 20.57 °C; comando fuori range limitato, comandi malformati rifiutati senza effetti. |
 | 1.3 | 2026-12-15 | **P5 deciso** (Spec §2.2: Telegraf unico scrittore, instradamento topic → bucket, topic `analysis/*` e `adaptation/*`). `influxdb` 2.7.11 con setup automatico e script per i bucket `analysis`/`adaptation`; `telegraf` 1.32.3 con 3 input MQTT e instradamento per tag `bucket`; `grafana` 11.3.1 con datasource e dashboard provisionate (riga 1 della Spec §6.3); `topics.BUCKET_ROUTING`; `tests/test_infrastructure.py`, 7 controlli di coerenza tra codice e configurazione. **Verifica:** 96/96 test; bucket creati; dati di 5 measurement con tag `rack_id` e `run_id` in InfluxDB; datasource Grafana OK; le query dei 6 pannelli restituiscono le serie attese. |
+| 1.4 | 2026-12-15 | **P8 deciso** (Spec §6.2: guasti `reported`/`silent`, riparazione; disturbi sincronizzati sul clock simulato; bucket *ground truth* `simulation`, Spec §2.2). `sim-uncertainty`: profili (ciclo giornaliero, gradini, deriva, rumore deterministico da seed), scenari YAML con validazione rigorosa (`baseline`, `fan_fault`), iniettore guidato da `thermoshift/sim/clock`. `sim-datacenter`: integrità fisica e flag riportato separati, pubblicazione del clock, ricezione e validazione di disturbi e guasti. Telegraf: quarto input → bucket `simulation`. **Verifica:** 143/143 test. Un test sulla lisciatura della deriva aveva una soglia arbitraria: sostituita con autocorrelazione e limite analitico. Integrazione: guasto silent esattamente a t = 600 s, rack 2 oltre i 35 °C a t = 1200 s in assenza di controllo, ground truth in InfluxDB. |
