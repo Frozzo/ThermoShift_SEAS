@@ -1,3 +1,11 @@
+# ============================================================================
+# Ruolo nel sistema: legge gli scenari da config/scenarios/*.yaml.
+# Uno scenario descrive: seed, ora di inizio, durata, meteo (t_ext, rh_ext), traffico (lambda_in)
+# e una lista di eventi (guasto/riparazione della ventola di un rack, in modo "reported" o "silent").
+# La lettura e' severa: una chiave sconosciuta (es. un errore di battitura) blocca l'avvio,
+# cosi' non si esegue per sbaglio un esperimento diverso da quello voluto.
+# DisturbanceModel, in fondo al file, restituisce i 3 disturbi a un dato istante.
+# ============================================================================
 """Uncertainty scenarios (``UncertaintyScenario`` of Spec §6.2), loaded from YAML.
 
 A scenario describes, as a function of the simulated time, the weather
@@ -26,6 +34,7 @@ EVENT_TYPES = ("fan_fault", "fan_repair")
 # physical bounds applied on top of the per-signal limits
 _BOUNDS = {"t_ext": (-40.0, 55.0), "rh_ext": (0.0, 100.0), "lambda_in": (0.0, math.inf)}
 # fixed stream ids: changing a signal's profile never changes another signal's noise
+# Ogni segnale ha il suo "flusso" casuale: cambiare il traffico non cambia il meteo.
 _STREAMS = {"t_ext": 1, "rh_ext": 2, "lambda_in": 3}
 
 
@@ -151,6 +160,7 @@ def load_scenario(name_or_path: str, scenarios_dir: str | Path, seed_override: i
     return scenario_from_dict(cfg, seed_override)
 
 
+# Usato dall'injector: "dammi traffico, temperatura e umidita' esterne all'istante t".
 class DisturbanceModel:
     """Evaluates the disturbances d(k) of a scenario at a given simulated time."""
 

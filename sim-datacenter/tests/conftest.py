@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Ruolo: preparazione comune ai test della sala simulata. Crea un impianto (Plant), i 7 Slave e un
+# runner collegato a un finto "publish" che registra i messaggi invece di inviarli (nessun broker).
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 from __future__ import annotations
 
 import os

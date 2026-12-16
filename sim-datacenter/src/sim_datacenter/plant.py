@@ -1,3 +1,12 @@
+# ============================================================================
+# Ruolo nel sistema: L'IMPIANTO, cioe' la "verita' fisica" della sala simulata.
+# Cosa fa: custodisce lo stato vero (temperature, code, umidita', ventole integre) e i comandi
+#          in vigore; a ogni tick lo fa avanzare di un passo chiamando thermoshift_core.physics.step.
+#          Applica anche i guasti/le riparazioni delle ventole decisi da sim-uncertainty.
+# Con chi parla: NON usa MQTT. Gli Slave leggono da qui le fotografie (sonde) e cambiano i
+#                comandi (effettori); runner.py gli passa disturbi e guasti.
+# Il Master non vede mai questo oggetto: vede solo cio' che gli Slave pubblicano.
+# ============================================================================
 """The simulated physical plant (Managed System).
 
 The ``Plant`` owns the "state of the world" and advances it with the shared
@@ -23,6 +32,7 @@ from thermoshift_core.physics import Observation
 _TOL = 1e-9
 
 
+# "Fotografia" di un passo: tutto cio' che le sonde degli Slave possono leggere per il passo k.
 @dataclass(frozen=True)
 class PlantSnapshot:
     """Everything observable about step k (consistent: state, inputs and outputs of the same k)."""
@@ -36,6 +46,8 @@ class PlantSnapshot:
     dropped_total: tuple[float, float, float]  # cumulative dropped jobs per rack
     # fan integrity flag as REPORTED by the probe; differs from state.fan_ok
     # (physical) during a "silent" fault (Spec §6.2, P8)
+    # Differenza chiave per il guasto silenzioso: state.fan_ok e' la ventola VERA (usata dalla fisica),
+    # fan_ok_reported e' cio' che la sonda DICHIARA (puo' mentire).
     fan_ok_reported: tuple[int, int, int] = (1, 1, 1)
 
 
@@ -47,6 +59,7 @@ class ControlUpdate:
     adjusted: tuple[str, ...]  # names of requested fields whose value was clipped/normalized
 
 
+# La sala vera e propria.
 class Plant:
     def __init__(
         self,
@@ -91,6 +104,7 @@ class Plant:
     # ------------------------------------------------------------------ #
     # Write access (effectors, uncertainty injector)
     # ------------------------------------------------------------------ #
+    # Chiamato dagli effettori degli Slave quando arriva un comando dal Master.
     def update_control(self, **changes) -> ControlUpdate:
         """Merge ``changes`` into the current control vector and sanitize it.
 
@@ -111,12 +125,14 @@ class Plant:
             self._control = sanitized
             return ControlUpdate(control=sanitized, adjusted=adjusted)
 
+    # Chiamato quando arrivano da sim-uncertainty i disturbi (meteo, traffico) del passo successivo.
     def set_disturbances(self, disturbances: Disturbances) -> None:
         with self._lock:
             self._disturbances = disturbances
 
     FAULT_MODES = ("reported", "silent")
 
+    # Chiamato quando sim-uncertainty ordina un guasto ventola (es. stress_test: rack 2 a 600 s).
     def inject_fan_fault(self, rack_id: int, mode: str) -> None:
         """Block the fan of a rack (Spec §6.2, P8).
 
@@ -144,6 +160,8 @@ class Plant:
     # ------------------------------------------------------------------ #
     # Simulation
     # ------------------------------------------------------------------ #
+    # UN PASSO DI SIMULAZIONE: prende stato, comandi e disturbi attuali, applica la fisica condivisa,
+    # salva la fotografia del passo e prepara lo stato successivo.
     def tick(self) -> PlantSnapshot:
         """Execute step k with the current inputs, store and return its snapshot."""
         with self._lock:

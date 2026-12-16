@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: i segnali dei disturbi. Il ciclo giornaliero ha il massimo all'ora giusta, i gradini e
+# le rampe arrivano al valore previsto, il rumore e' riproducibile con lo stesso seed, i limiti sono
+# rispettati.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Signal profiles: daily cycle, steps, noise reproducibility, clipping."""
 
 from __future__ import annotations

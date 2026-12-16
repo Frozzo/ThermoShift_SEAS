@@ -1,3 +1,11 @@
+# ============================================================================
+# Ruolo nel sistema: impostazioni del singolo run di sim-datacenter, lette dalle variabili d'ambiente
+# (impostate in docker-compose.yml / .env).
+# Cosa contiene: RUN_ID (nome dell'esperimento), SIM_SPEEDUP (velocita'), disturbi iniziali
+#                (usati solo finche' sim-uncertainty non manda i suoi), stato iniziale della sala
+#                (24 gradi, umidita' 47 %, code vuote), ogni quanti passi scrivere un riassunto nel log.
+# NB: i parametri FISICI (dt, tau, ...) non sono qui ma in config/physics.yaml.
+# ============================================================================
 """Runtime configuration of sim-datacenter, read from environment variables.
 
 The physical parameters (including the simulated step dt) live in

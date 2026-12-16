@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: la coerenza tra codice e configurazione dell'infrastruttura, SENZA avviare lo stack.
+# Esempi: ogni topic di thermoshift_core.topics e' davvero ascoltato da Telegraf e finisce nel bucket
+# giusto; i bucket creati da influxdb/init esistono; i pannelli Grafana usano la datasource esistente.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Consistency checks between the code (thermoshift_core.topics) and the
 infrastructure configuration (Telegraf, InfluxDB init, Grafana, compose).
 

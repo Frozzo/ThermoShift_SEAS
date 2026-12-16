@@ -1,3 +1,14 @@
+# ============================================================================
+# Ruolo nel sistema: il "regista" che, a ogni battito d'orologio, dice alla sala cosa succede fuori.
+# Cosa fa: quando sim-datacenter pubblica "fine del passo k, istante t":
+#   1. calcola i disturbi del passo k+1 (traffico, temperatura e umidita' esterne) e li pubblica
+#      su thermoshift/sim/disturbances;
+#   2. se e' arrivato il momento di un evento dello scenario (guasto o riparazione ventola),
+#      lo pubblica su thermoshift/sim/faults (una sola volta).
+# Essendo guidato dall'orologio simulato, gli eventi accadono all'istante simulato esatto
+# qualunque sia SIM_SPEEDUP. Telegraf archivia questi messaggi nel bucket "simulation"
+# (ground truth per valutare il Master, che non li legge mai).
+# ============================================================================
 """The uncertainty injector: reacts to the simulated clock of sim-datacenter.
 
 On every ``thermoshift/sim/clock`` message (end of step k at time t_k) it
@@ -40,12 +51,14 @@ class UncertaintyInjector:
             log.warning("ignoring malformed clock message %s: %s", dict(clock), exc)
             return []
 
+        # Se la sala e' ripartita da zero, si riparte anche con lo scenario (eventi rigiocati).
         if self._last_time is not None and t < self._last_time:
             # the simulator restarted from k = 0: replay the scenario from the beginning
             log.warning("simulated time went back (%.0fs -> %.0fs): scenario restarted", self._last_time, t)
             self._fired.clear()
         self._last_time = t
 
+        # 1) disturbi del passo successivo
         k_next, t_next = step + 1, t + dt
         d = self.model.at(t_next, k_next)
         self.publish(topics.SIM_DISTURBANCES, encode({
@@ -58,6 +71,7 @@ class UncertaintyInjector:
             "rh_ext": round(d.rh_ext, 4),
         }))
 
+        # 2) eventi dello scenario (guasti/riparazioni) arrivati a scadenza
         fired = []
         for i, ev in enumerate(self.scenario.events):
             if i in self._fired or ev.at_s > t_next:

@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: punto di avvio del container sim-uncertainty ("python -m sim_uncertainty.main").
+# Cosa fa: carica lo scenario, si collega a Mosquitto, si iscrive all'orologio della sala
+#          (thermoshift/sim/clock) e poi resta in attesa: NON ha un tempo proprio.
+#          Ogni volta che arriva un battito d'orologio, l'injector risponde con disturbi e guasti.
+# Comunica con: Mosquitto (riceve sim/clock; pubblica sim/disturbances e sim/faults).
+# ============================================================================
 """Entry point of the ``sim-uncertainty`` container: ``python -m sim_uncertainty.main``."""
 
 from __future__ import annotations
@@ -40,6 +47,7 @@ def main() -> None:
         c.subscribe(topics.SIM_CLOCK, qos=1)
         log.info("waiting for the simulated clock on %s", topics.SIM_CLOCK)
 
+    # Unico messaggio atteso: il battito dell'orologio di sim-datacenter.
     def on_message(_c, _u, msg):
         try:
             injector.on_clock(decode(msg.payload))

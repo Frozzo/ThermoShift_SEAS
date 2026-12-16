@@ -1,3 +1,11 @@
+# ============================================================================
+# Ruolo nel sistema: impostazioni del Master, da due fonti:
+#   - MasterConfig     <- variabili d'ambiente: RUN_ID, MASTER_STRATEGY, indirizzo e token di InfluxDB;
+#   - ControllerConfig <- config/controller.yaml: periodo di decisione, limiti di sicurezza,
+#                         soglie dell'Analyze, bande e isteresi della strategia reattiva, parametri
+#                         del Fallback.
+# Tutti i valori vengono controllati all'avvio: un file incoerente blocca il Master.
+# ============================================================================
 """Configuration of the Autonomic Master.
 
 * ``MasterConfig``: run-level settings from environment variables;
@@ -16,6 +24,7 @@ from typing import Any, Mapping
 
 import yaml
 
+# Il RUN_ID finisce dentro le query a InfluxDB: si accettano solo caratteri sicuri.
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")  # also prevents Flux injection
 STRATEGIES = ("reactive",)  # "utility" arrives in step 2.4
 
@@ -57,6 +66,7 @@ class Band:
     values: Mapping[str, float]
 
 
+# Le "bande" sono tabelle a soglie: es. "se T < 24 compressore 0.4, se T < 27 compressore 0.6, ...".
 def pick_band(bands: tuple[Band, ...], value: float) -> Mapping[str, float]:
     for band in bands:
         if value < band.below:

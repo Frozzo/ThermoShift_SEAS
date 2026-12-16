@@ -1,3 +1,18 @@
+# ============================================================================
+# Ruolo nel sistema: STRATEGIA REATTIVA a soglie fisse = la baseline di riferimento.
+# Guarda solo lo stato ATTUALE (non prevede nulla) e applica regole semplici:
+#   - CRAC: piu' alta la temperatura massima, piu' forte il compressore (bande);
+#   - ventole dei rack: in base alla temperatura di ciascun rack (bande);
+#   - serranda free cooling: aperta in proporzione a quanto fuori e' piu' fresco, chiusa se
+#     l'aria esterna peggiorerebbe l'umidita';
+#   - umidificatore/deumidificatore: accensione/spegnimento con isteresi (es. on < 37 %, off >= 40 %);
+#   - bilanciatore: piu' traffico ai rack con piu' capacita' e piu' margine termico; i rack con
+#     ventola guasta/sospetta vengono esclusi, ma solo finche' i rack sani riescono ad assorbire
+#     il traffico (altrimenti si perderebbero job);
+#   - CPU sempre al 100 % (il rallentamento spetta al Fallback).
+# Le soglie sono in config/controller.yaml. Non ha memoria: l'isteresi usa lo stato degli attuatori
+# misurato dalle sonde.
+# ============================================================================
 """Reactive baseline with fixed thresholds (Spec §7: reference for the benchmark).
 
 Purely reactive: it looks only at the CURRENT observed state, never predicts.
@@ -68,6 +83,7 @@ class ReactiveThresholdStrategy(ControlStrategy):
         return Decision(control=control, strategy=self.name, rationale=tuple(why))
 
     # ------------------------------------------------------------------ #
+    # Serranda del free cooling.
     def _dampers(self, s: KnowledgeSnapshot, why: list[str]) -> float:
         fc, hum = self.cfg.free_cooling, self.cfg.humidity
         rh_in, rh_ext, t_ext = s.crac.rh_in, s.outdoor.rh_ext, s.outdoor.t_ext
@@ -94,6 +110,8 @@ class ReactiveThresholdStrategy(ControlStrategy):
         why.append(f"FC a_fc={a:.2f} (ΔT={delta_t:.1f}°C)")
         return round(a, 3)
 
+    # Umidificatore/deumidificatore con isteresi: la soglia di spegnimento e' diversa da quella di
+    # accensione, cosi' non si accende e spegne di continuo.
     def _humidity(self, s: KnowledgeSnapshot, why: list[str]) -> tuple[float, float]:
         h = self.cfg.humidity
         rh = s.crac.rh_in
@@ -109,6 +127,7 @@ class ReactiveThresholdStrategy(ControlStrategy):
             why.append(f"dehumidifier {u_dehum:.1f} (RH_in={rh:.1f}%)")
         return u_hum, u_dehum
 
+    # Quote di traffico per i 3 rack (bilanciatore).
     def _routing(self, s: KnowledgeSnapshot, analysis: AnalysisResult, why: list[str]) -> tuple[float, float, float]:
         t_crit = self.safety.t_critical
         excluded = set(analysis.suspect_fans) | {r.rack_id for r in s.racks if r.fan_ok == 0}
@@ -151,6 +170,7 @@ class ReactiveThresholdStrategy(ControlStrategy):
             weights = list(current)  # anti-oscillation: ignore small changes
         return tuple(weights)  # type: ignore[return-value]
 
+    # Quanta parte del traffico i rack sani NON riescono ad assorbire (va comunque servita).
     def _spill_share(self, s: KnowledgeSnapshot, excluded: set[int]) -> float:
         """Share of the traffic the healthy racks cannot take at max_healthy_utilization."""
         if not excluded or len(excluded) == len(s.racks):

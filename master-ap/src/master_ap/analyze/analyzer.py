@@ -1,3 +1,15 @@
+# ============================================================================
+# Ruolo nel sistema: il cuore della fase ANALYZE.
+# Per ogni rack calcola: tendenza della temperatura, disaster horizon, diagnosi della ventola.
+# Poi produce:
+#   - SINTOMI (topic thermoshift/events/symptoms): THERMAL_RISE (si scalda verso il limite),
+#     FAN_ANOMALY (ventola incoerente), FAN_FAILURE_REPORTED (guasto dichiarato dalla sonda);
+#   - ALLARMI critici (topic thermoshift/alerts/safety): T_IN_HIGH (>= 33 gradi), DISASTER_HORIZON
+#     (35 gradi entro 180 s), RH_CRITICAL (umidita' vicina ai limiti 20 % / 80 %).
+#     Un allarme critico attiva il Fallback Safety-First nel Plan;
+#   - METRICHE (topic thermoshift/analysis/metrics): pendenze, orizzonti, confidenze, per Grafana.
+# Non ha memoria propria: la "persistenza" viene dalle finestre di storico.
+# ============================================================================
 """Analyze phase of the MAPE-K loop (Spec §4.2).
 
 Turns the raw Knowledge snapshot into information for the Plan:
@@ -50,6 +62,7 @@ class Alert:
     values: Mapping[str, float] = field(default_factory=dict)
 
 
+# Il risultato dell'analisi, passato al Plan. suspect_fans = rack da trattare come "ventola guasta".
 @dataclass(frozen=True)
 class AnalysisResult:
     symptoms: tuple[Symptom, ...] = field(default_factory=tuple)
@@ -92,6 +105,7 @@ class Analyzer:
 
         for i, rack in enumerate(snapshot.racks):
             hist = snapshot.history.racks[i] if snapshot.history else None
+            # Le tre "feature indotte" del rack: tendenza, orizzonte, diagnosi ventola.
             trend = (linear_trend(hist.sim_time, hist.t_in, cfg.trend_window_s, cfg.min_trend_samples)
                      if hist is not None else None)
             dh = disaster_horizon(rack.t_in, trend, t_crit, cfg.min_slope, cfg.min_r2)
@@ -129,6 +143,7 @@ class Analyzer:
                                     f"rack {rack.rack_id}: {t_crit:.0f} °C in {dh:.0f}s",
                                     rack.rack_id, {"t_in": rack.t_in, "dh_s": dh}))
 
+        # Allarme di umidita' (una sola misura per tutta la sala).
         rh = snapshot.crac.rh_in
         if rh <= self.safety.rh_critical_low + RH_ALERT_MARGIN or rh >= self.safety.rh_critical_high - RH_ALERT_MARGIN:
             alerts.append(Alert("RH_CRITICAL", "critical",

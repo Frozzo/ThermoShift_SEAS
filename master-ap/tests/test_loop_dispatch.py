@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: il ciclo MAPE (una decisione ogni 15 s simulati, nessuna decisione con dati mancanti o
+# vecchi, ripartenza se il tempo torna indietro), il dispatcher (invia solo i comandi cambiati, resync
+# periodico) e la lettura di controller.yaml.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """MAPE loop pacing on simulated time, dispatcher behaviour and configuration."""
 
 from __future__ import annotations

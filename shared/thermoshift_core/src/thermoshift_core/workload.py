@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: modello delle code di lavoro (job) dei rack.
+# Cosa fa: a ogni passo distribuisce il traffico in arrivo tra i rack secondo le quote del
+#          bilanciatore, calcola quanti job ogni rack riesce a servire (dipende dalla frequenza CPU),
+#          aggiorna le code e conta i job persi quando una coda supera la sua capacita' massima.
+# Chi lo usa: physics.step (quindi sia il simulatore sia le previsioni del Master).
+# ============================================================================
 """Fluid queue model of the computational workload (Spec §1.3).
 
     lambda_i = w_r,i * lambda_in                         arrivals routed to rack i [job/s]
@@ -39,15 +46,18 @@ def workload_step(
     """Advance the rack queues by one step ``params.dt`` (vectorized)."""
     dt = params.dt
     queue = np.asarray(queue, dtype=float)
+    # Traffico assegnato a ogni rack = quota del bilanciatore x traffico totale in arrivo.
     arrivals = np.asarray(weights, dtype=float) * np.asarray(lambda_in, dtype=float)[..., np.newaxis]
     capacity = params.mu * np.asarray(f_cpu, dtype=float)
 
+    # Un rack serve al massimo la sua capacita' (job/s a quella frequenza CPU).
     served = np.minimum(capacity, arrivals + queue / dt)
     util = served / capacity
     # max(0, ·): when the queue is fully drained, floating-point rounding could
     # otherwise leave a tiny negative residue (~1e-14) that propagates over steps
     queue_raw = np.maximum(0.0, queue + (arrivals - served) * dt)
     queue_next = np.minimum(params.q_max, queue_raw)
+    # Cio' che non entra nella coda e' perso: e' il "job scartato" che l'Obiettivo 2 vuole evitare.
     dropped = np.maximum(0.0, queue_raw - params.q_max)
 
     return WorkloadResult(

@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Ruolo: preparazione comune ai test del Master. Costruisce "fotografie" della sala finte ma
+# realistiche (make_snapshot, make_history), cosi' Analyze e Plan si testano senza InfluxDB.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 from __future__ import annotations
 
 from pathlib import Path

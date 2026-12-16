@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: stima il "disaster horizon".
+# DH = (35 gradi - temperatura attuale) / velocita' di riscaldamento
+#    = secondi simulati che restano prima del limite se la tendenza continua.
+# Infinito = nessuna salita affidabile (pendenza troppo piccola o retta poco attendibile).
+# ============================================================================
 """Thermal disaster horizon (Spec §4.2):
 
     DH_T,i = (T_crit − T_in,i) / (dT_in,i/dt)      only when dT_in,i/dt > 0

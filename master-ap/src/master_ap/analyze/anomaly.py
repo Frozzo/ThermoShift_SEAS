@@ -1,3 +1,13 @@
+# ============================================================================
+# Ruolo nel sistema: scopre le ventole guaste anche quando la sonda dichiara "ok" (guasto silenzioso).
+# Combina due indizi indipendenti:
+#   - giri: negli ultimi campioni la ventola gira molto meno di quanto dovrebbe per la velocita'
+#           comandata (giri attesi = giri massimi x velocita', dal modello fisico) -> peso 0.7;
+#   - calore: il rack si scalda anche se la ventola e' comandata accesa -> peso 0.3.
+# confidenza = 0.7 x indizio_giri + 0.3 x indizio_calore; sospetto se confidenza >= 0.6.
+# Il solo calore (es. ondata di calore) non basta MAI a segnalare una ventola: serve l'indizio dei giri.
+# Una ventola dichiarata guasta dalla sonda (fan_ok = 0) ha confidenza 1.
+# ============================================================================
 """Fan coherence diagnostics (Spec §4.2, P8).
 
 A fan flag can lie (``silent`` fault: the probe keeps reporting fan_ok = 1).
@@ -58,8 +68,10 @@ def diagnose_fan(rack: RackObs, history: RackHistory | None, trend: Trend | None
     else:  # no history: only the current sample is available
         rpm, v_fan = np.array([rack.fan_rpm]), np.array([rack.v_fan])
     # missing samples count as coherent (conservative: no evidence without data)
+    # Indizio "giri": frazione dei campioni recenti in cui la ventola e' incoerente.
     rpm_evidence = float(np.sum(_incoherent(rpm, v_fan, rpm_max, cfg))) / cfg.detect_samples
 
+    # Indizio "calore": quanto e' ripida la salita di temperatura con ventola accesa.
     thermal_evidence = 0.0
     if trend is not None and rack.v_fan >= cfg.min_v_fan and trend.slope > 0:
         thermal_evidence = float(min(1.0, trend.slope / cfg.thermal_slope))

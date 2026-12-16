@@ -7,6 +7,7 @@
 | :--- | :--- |
 | Specifica | [../thermoshift_dc_specifica_tecnica_e_architetturale_NO_REFERENCES.md](../thermoshift_dc_specifica_tecnica_e_architetturale_NO_REFERENCES.md) |
 | Roadmap | [../ROADMAP.md](../ROADMAP.md), Sezione 2 |
+| Architettura (visione d'insieme, senza codice) | [architettura.md](architettura.md) |
 
 ---
 

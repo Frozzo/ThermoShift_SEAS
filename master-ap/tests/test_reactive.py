@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: ogni regola della strategia reattiva (bande di CRAC e ventole, serranda, isteresi di
+# umidificatore/deumidificatore, bilanciamento con esclusione dei rack guasti nei limiti di capacita').
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Reactive baseline: each rule of the fixed-threshold policy."""
 
 from __future__ import annotations

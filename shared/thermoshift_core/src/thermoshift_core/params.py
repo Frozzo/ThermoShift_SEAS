@@ -1,3 +1,12 @@
+# ============================================================================
+# Ruolo nel sistema: legge config/physics.yaml e lo trasforma nei parametri usati dalle equazioni.
+# Cosa fa: carica i numeri della sala (inerzie tau, potenze, capacita' dei rack, ...),
+#          li rende di sola lettura e li controlla (valori positivi, banda di umidita' valida,
+#          stabilita' numerica del calcolo a passi).
+# Chi lo usa: sim-datacenter e master-ap caricano lo STESSO file -> stessa fisica (Single Source of Truth).
+# Dove trova il file: variabile d'ambiente THERMOSHIFT_PHYSICS_CONFIG, altrimenti /app/config/physics.yaml
+#                     (la cartella config/ del repository e' montata nei container da docker-compose.yml).
+# ============================================================================
 """Physical parameters of the plant, loaded from ``config/physics.yaml``.
 
 The parameters are part of the Knowledge (Spec §1.2): the very same object is
@@ -31,6 +40,8 @@ def _ro(values) -> np.ndarray:
     return arr
 
 
+# Contenitore di tutti i coefficienti fisici. I campi "per rack" sono array di 3 valori
+# (rack 1, 2, 3) cosi' le equazioni li applicano a tutti i rack insieme.
 @dataclass(frozen=True, eq=False)
 class PhysicsParams:
     """Structural coefficients of the simulated Data Center (Spec §1.2–1.3).
@@ -76,6 +87,8 @@ class PhysicsParams:
         self._validate()
 
     # ------------------------------------------------------------------ #
+    # Potenza massima di targa della sala: servira' al Planner (Iterazione 2) per normalizzare
+    # il risparmio energetico nella funzione di utilita'.
     @property
     def p_max(self) -> float:
         """Nameplate maximum power P_max [kW] (Spec §1.3), used to normalize E_save."""
@@ -88,6 +101,8 @@ class PhysicsParams:
         )
 
     # ------------------------------------------------------------------ #
+    # Traduce la struttura del file YAML (sezioni simulation/racks/crac/free_cooling/room/limits)
+    # nei campi piatti di PhysicsParams.
     @classmethod
     def from_dict(cls, cfg: Mapping[str, Any]) -> PhysicsParams:
         try:
@@ -125,6 +140,8 @@ class PhysicsParams:
             raise ValueError(f"missing physics parameter: {exc}") from exc
 
     # ------------------------------------------------------------------ #
+    # Controlli all'avvio: se physics.yaml contiene valori impossibili il servizio si ferma subito
+    # invece di simulare una fisica sbagliata.
     def _validate(self) -> None:
         for name in _RACK_FIELDS:
             arr = getattr(self, name)
@@ -174,6 +191,7 @@ class PhysicsParams:
             raise ValueError("unstable humidity integration: dt/tau_rh*eta_fc must be < 1")
 
 
+# Funzione chiamata all'avvio da sim-datacenter e master-ap.
 def load_params(path: str | os.PathLike[str] | None = None) -> PhysicsParams:
     """Load physics parameters from YAML.
 

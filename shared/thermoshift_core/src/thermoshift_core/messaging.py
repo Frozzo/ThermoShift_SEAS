@@ -1,3 +1,12 @@
+# ============================================================================
+# Ruolo nel sistema: strumenti MQTT comuni a tutti i servizi.
+# Cosa fa: trasforma i messaggi in JSON e viceversa (encode/decode), crea il client MQTT
+#          e si collega al broker Mosquitto riprovando finche' non e' raggiungibile
+#          (all'avvio dei container il broker potrebbe non essere ancora pronto).
+# Chi lo usa: sim-datacenter, sim-uncertainty, master-ap.
+# Indirizzo del broker: variabili MQTT_HOST / MQTT_BROKER_PORT (default "mosquitto":1883,
+#                       il nome del servizio nella rete Docker).
+# ============================================================================
 """MQTT helpers shared by all services: client factory and JSON (de)serialization."""
 
 from __future__ import annotations

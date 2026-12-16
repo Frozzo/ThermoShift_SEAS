@@ -1,3 +1,8 @@
+# ============================================================================
+# Ruolo nel sistema: impacchetta i risultati dell'analisi in messaggi MQTT "piatti".
+# Un messaggio di metriche + uno per ogni sintomo + uno per ogni allarme. Telegraf li scrive nel
+# bucket "analysis" di InfluxDB; Grafana li mostra nella riga "Analyze".
+# ============================================================================
 """Serialization of the analysis results towards the Knowledge (via MQTT → Telegraf, P5)."""
 
 from __future__ import annotations

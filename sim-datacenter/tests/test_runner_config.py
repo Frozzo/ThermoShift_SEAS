@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: il collante MQTT (ogni tick pubblica 7 telemetrie + orologio; i comandi arrivano allo
+# Slave giusto; JSON malformato non blocca nulla) e la lettura delle variabili d'ambiente.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Runner (MQTT glue) and environment configuration."""
 
 from __future__ import annotations

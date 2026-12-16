@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: lo "Strategy Pattern" del Plan.
+# Ogni strategia espone lo stesso metodo decide(fotografia, analisi) -> Decision. Il ciclo MAPE
+# non sa quale strategia sta usando: si sceglie con MASTER_STRATEGY. Cosi' la baseline reattiva e il
+# Planner a utilita' (Iterazione 2) girano sulla stessa infrastruttura e il confronto e' equo.
+# build_strategy avvolge sempre la strategia scelta con il Fallback Safety-First (SafeStrategy).
+# ============================================================================
 """Plan phase: the Strategy Pattern (Spec §6.1).
 
 Every decision policy implements ``ControlStrategy.decide(snapshot, analysis)``
@@ -19,6 +26,7 @@ from master_ap.config import ControllerConfig
 from master_ap.knowledge import KnowledgeSnapshot
 
 
+# Una decisione: il vettore completo dei comandi + chi l'ha presa + se in emergenza + perche'.
 @dataclass(frozen=True)
 class Decision:
     control: ControlVector                   # the full control vector u(k)

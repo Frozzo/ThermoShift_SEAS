@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: lettura degli scenari YAML (anche quelli veri in config/scenarios: errori di battitura
+# rifiutati) e comportamento dell'injector (a ogni battito d'orologio pubblica i disturbi del passo
+# successivo; ogni guasto scatta una sola volta e all'istante giusto; ripartenza da zero gestita).
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Scenario loading/validation, injector behaviour and configuration."""
 
 from __future__ import annotations

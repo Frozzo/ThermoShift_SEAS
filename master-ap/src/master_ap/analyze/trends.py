@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: misura QUANTO VELOCEMENTE si scalda un rack.
+# Cosa fa: retta di regressione (SciPy) della temperatura negli ultimi trend_window_s secondi simulati.
+#          Restituisce pendenza (gradi/s), bonta' dell'adattamento (r2) e numero di campioni.
+#          Con troppi pochi campioni restituisce None = "non lo so" (diverso da "stabile").
+# ============================================================================
 """Heating rate dT_in/dt by linear regression on a moving window (Spec §4.2).
 
 The window is selected on the SIMULATED time of the samples, so it works with

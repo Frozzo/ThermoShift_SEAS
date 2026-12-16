@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: il modello dei consumi. Totali coerenti (IT + raffreddamento = totale), server inattivi
+# alla potenza minima, potenza delle ventole cubica nella velocita', ventola guasta a consumo zero,
+# potenza massima entro la targa della sala.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Power model and PUE tests (Spec §1.3)."""
 
 from __future__ import annotations

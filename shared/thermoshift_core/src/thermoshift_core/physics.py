@@ -1,3 +1,16 @@
+# ============================================================================
+# Ruolo nel sistema: IL CUORE FISICO del progetto. Qui ci sono le equazioni della sala.
+# Cosa fa: dato lo stato attuale, i comandi in vigore e i disturbi, calcola lo stato dopo dt secondi:
+#   - temperatura di ogni rack   (thermal_step: calore prodotto - raffreddamenti, diviso l'inerzia tau);
+#   - umidita' della sala        (humidity_step: scambio con l'esterno + umidificatore/deumidificatore);
+#   - interblocco igrostato      (effective_humidity_actuation: spenti nella banda 40-55 %);
+#   - grandezze misurabili       (temperatura in uscita, giri ventole, temperatura di mandata);
+#   - il passo completo          (step: mette insieme carico, temperatura, umidita' e potenze).
+# Chi lo usa:
+#   - sim-datacenter (plant.py) per far avanzare la sala "vera" a ogni passo;
+#   - master-ap (plan/fallback.py, e in Iterazione 2 il Planner) per simulare "cosa succederebbe se...".
+# Tutte le funzioni sono "pure": non leggono ne' scrivono nulla fuori dai loro argomenti.
+# ============================================================================
 """Discrete thermo-hygrometric dynamics of the Data Center (Spec §1.2–1.3).
 
 All functions are pure and vectorized: per-rack arrays have shape ``(..., 3)``,
@@ -38,6 +51,7 @@ def _per_rack(x) -> np.ndarray:
 # --------------------------------------------------------------------------- #
 # Elementary equations
 # --------------------------------------------------------------------------- #
+# Igrostato: un umidificatore acceso dentro la banda morta non ha effetto e non consuma.
 def effective_humidity_actuation(
     rh_in: np.ndarray, u_hum: np.ndarray, u_dehum: np.ndarray, params: PhysicsParams
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -52,6 +66,7 @@ def effective_humidity_actuation(
     return u_hum_eff, u_dehum_eff
 
 
+# Equazione della temperatura in ingresso di ogni rack (Spec par. 1.2).
 def thermal_step(
     t_in: np.ndarray,
     util: np.ndarray,
@@ -66,16 +81,23 @@ def thermal_step(
 ) -> np.ndarray:
     """Rack inlet temperature at k+1 [°C] (Spec §1.2)."""
     t_in = np.asarray(t_in, dtype=float)
+    # Ventola e CRAC raffreddano solo se il rack e' piu' caldo dell'aria di mandata (18 gradi).
     supply_gap = np.maximum(0.0, t_in - params.t_supply)
 
+    # I quattro contributi: calore dei server (cresce con utilizzo e frequenza CPU),
+    # ventola del rack (zero se guasta: fan_ok = 0), CRAC, free cooling (puo' anche scaldare
+    # se fuori fa piu' caldo che dentro).
     heat = params.alpha * util * f_cpu
     fan_cooling = params.beta * v_fan * fan_ok * supply_gap
     crac_cooling = params.gamma_crac * _per_rack(p_comp) * _per_rack(v_crac) * supply_gap
     free_cooling = params.gamma_fc * _per_rack(a_fc) * (t_in - _per_rack(t_ext))
 
+    # Inerzia termica: a ogni passo la temperatura compie solo la frazione dt/tau della "spinta" netta.
     return t_in + params.dt / params.tau * (heat - fan_cooling - crac_cooling - free_cooling)
 
 
+# Equazione dell'umidita' della sala: tende a quella esterna se la serranda e' aperta,
+# e viene spinta su/giu' da umidificatore e deumidificatore (gia' filtrati dall'igrostato).
 def humidity_step(
     rh_in: np.ndarray,
     rh_ext: np.ndarray,
@@ -92,6 +114,7 @@ def humidity_step(
     return np.clip(rh_next, 0.0, 100.0)
 
 
+# Temperatura dell'aria in uscita dal rack: piu' carico e meno flusso d'aria -> piu' calda.
 def outlet_temperature(
     t_in: np.ndarray, util: np.ndarray, f_cpu: np.ndarray,
     v_fan: np.ndarray, fan_ok: np.ndarray, params: PhysicsParams,
@@ -101,6 +124,8 @@ def outlet_temperature(
     return np.minimum(params.t_out_max, t_in + params.kappa * util * f_cpu / airflow)
 
 
+# Giri REALI della ventola: e' cio' che la sonda misura. In un guasto "silenzioso" la ventola
+# si dichiara ok ma qui fan_ok = 0 -> giri a zero: e' l'indizio che usa l'Analyze del Master.
 def fan_rpm(v_fan: np.ndarray, fan_ok: np.ndarray, params: PhysicsParams) -> np.ndarray:
     """RPM_i = RPM_max,i * v_fan,i * F_ok,i (physical speed, not the reported flag)."""
     return params.rpm_max * v_fan * fan_ok
@@ -118,6 +143,7 @@ def supply_temperature_reading(
 # --------------------------------------------------------------------------- #
 # Full plant step
 # --------------------------------------------------------------------------- #
+# Cio' che le sonde possono misurare durante il passo (non lo stato interno).
 @dataclass(frozen=True, eq=False)
 class Observation:
     """Quantities observed during step k (what the probes measure)."""
@@ -140,6 +166,7 @@ class StepResult:
     obs: Observation
 
 
+# Protezione: le equazioni non devono mai ricevere comandi fuori da [0, 1].
 def _sanitize(u: ControlArrays, params: PhysicsParams) -> ControlArrays:
     """Defensive clipping so the model never sees out-of-domain actuators.
 
@@ -159,6 +186,8 @@ def _sanitize(u: ControlArrays, params: PhysicsParams) -> ControlArrays:
     )
 
 
+# Il passo completo della sala. E' la funzione chiamata a ogni tick dal simulatore e,
+# con molti piani in parallelo, dal Master per le previsioni.
 def step(
     state: PlantArrays,
     control: ControlArrays,
@@ -173,15 +202,18 @@ def step(
     u = _sanitize(control, params)
     fan_ok = np.asarray(state.fan_ok, dtype=float)
 
+    # 1) code di lavoro: quanti job arrivano, quanti vengono serviti, quanti persi -> utilizzo CPU
     wl = workload_step(state.queue, u.weights, u.f_cpu, dist.lambda_in, params)
     u_hum_eff, u_dehum_eff = effective_humidity_actuation(state.rh_in, u.u_hum, u.u_dehum, params)
 
+    # 2) nuova temperatura e nuova umidita'
     t_in_next = thermal_step(
         state.t_in, wl.util, u.f_cpu, u.v_fan, fan_ok,
         u.p_comp, u.v_crac, u.a_fc, dist.t_ext, params,
     )
     rh_next = humidity_step(state.rh_in, dist.rh_ext, u.a_fc, u_hum_eff, u_dehum_eff, params)
 
+    # 3) potenze assorbite e PUE, poi le grandezze misurabili dalle sonde
     power = compute_power(
         wl.util, u.f_cpu, u.v_fan, fan_ok, u.p_comp, u.v_crac,
         u_hum_eff, u_dehum_eff, u.a_fc, params,

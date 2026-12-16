@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: gli ingressi da sim-uncertainty. Disturbi applicati dal passo successivo; guasto
+# "reported" (la sonda dice fan_ok = 0) e "silent" (la sonda dice ancora 1 ma i giri vanno a zero);
+# riparazione; messaggi non validi scartati senza modificare la sala.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Simulation inputs from sim-uncertainty: disturbances, fan faults (P8), simulated clock."""
 
 from __future__ import annotations

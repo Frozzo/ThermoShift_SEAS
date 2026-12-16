@@ -1,3 +1,15 @@
+# ============================================================================
+# Ruolo nel sistema: il "vocabolario" dei dati della sala, condiviso da tutti i servizi.
+# Cosa fa: definisce le strutture che descrivono
+#   - lo STATO della sala      (temperature dei rack, code, ventole integre, umidita');
+#   - i COMANDI agli attuatori (quote di traffico, CPU, ventole, CRAC, serranda);
+#   - i DISTURBI esterni       (traffico in arrivo, temperatura e umidita' esterne).
+# Ogni concetto esiste in due forme:
+#   - "scalare" (PlantState, ControlVector, Disturbances): oggetti leggibili, usati nei messaggi;
+#   - "array"   (PlantArrays, ...): contenitori NumPy usati dalle equazioni in physics.py,
+#     che permettono di calcolare in un colpo solo 1 sala o N piani alternativi.
+# Chi lo usa: tutti (simulatore, Slave, Master, test).
+# ============================================================================
 """Typed data model of the plant (Spec §1.2).
 
 Two representations of the same concepts coexist:
@@ -38,6 +50,7 @@ def _clip01(x: float) -> float:
 # --------------------------------------------------------------------------- #
 # Array containers (vector form)
 # --------------------------------------------------------------------------- #
+# Stato della sala in forma vettoriale: l'input/output delle equazioni fisiche.
 @dataclass(frozen=True, eq=False)
 class PlantArrays:
     """Plant state x(k) in vector form.
@@ -54,6 +67,7 @@ class PlantArrays:
     rh_in: np.ndarray
 
 
+# Comandi in forma vettoriale: valori tra 0 (spento) e 1 (massimo).
 @dataclass(frozen=True, eq=False)
 class ControlArrays:
     """Control vector u(k) in vector form (all values normalized in [0, 1]).
@@ -74,6 +88,7 @@ class ControlArrays:
     a_fc: np.ndarray
 
 
+# Disturbi esterni in forma vettoriale: decisi da sim-uncertainty, mai dal Master.
 @dataclass(frozen=True, eq=False)
 class DisturbanceArrays:
     """Exogenous disturbances d(k): lambda_in [job/s], t_ext [°C], rh_ext [%RH]."""
@@ -86,6 +101,7 @@ class DisturbanceArrays:
 # --------------------------------------------------------------------------- #
 # Scalar dataclasses (object form)
 # --------------------------------------------------------------------------- #
+# Stato "leggibile" di un'unica sala (usato dal simulatore per lo stato iniziale e nei test).
 @dataclass(frozen=True, slots=True)
 class PlantState:
     """Observable internal state of the Data Center at step k."""
@@ -125,6 +141,8 @@ class PlantState:
         )
 
 
+# Il set completo di comandi in vigore. I valori di default sono quelli con cui parte la sala
+# prima che il Master mandi il primo comando.
 @dataclass(frozen=True, slots=True)
 class ControlVector:
     """Control vector u(k) sent to the effectors (Spec §1.2, §2.1)."""
@@ -144,6 +162,8 @@ class ControlVector:
         for name in ("p_comp", "v_crac", "u_hum", "u_dehum", "a_fc"):
             object.__setattr__(self, name, float(getattr(self, name)))
 
+    # Usato dagli Slave (effettori) prima di applicare un comando: rende il comando
+    # fisicamente possibile invece di rifiutarlo.
     def sanitized(self, f_cpu_min: float = 0.1) -> ControlVector:
         """Return a physically admissible copy of this control vector.
 
@@ -187,6 +207,7 @@ class ControlVector:
         )
 
 
+# Disturbi di un singolo passo: arrivano a sim-datacenter da sim-uncertainty via MQTT.
 @dataclass(frozen=True, slots=True)
 class Disturbances:
     """Exogenous disturbances d(k) (Spec §1.2)."""

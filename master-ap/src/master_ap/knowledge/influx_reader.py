@@ -1,3 +1,11 @@
+# ============================================================================
+# Ruolo nel sistema: L'UNICO PUNTO in cui il Master legge dati.
+# Cosa fa: interroga il bucket "telemetry" di InfluxDB (linguaggio Flux), solo per il proprio run_id:
+#   - query 1: l'ultima misura di ogni campo di ogni sonda;
+#   - query 2: lo storico recente, selezionato sul tempo SIMULATO.
+# Non legge mai il bucket "simulation" (ground truth): il Master conosce la sala solo dalle sonde.
+# Comunica con: InfluxDB (porta 8086 nella rete Docker).
+# ============================================================================
 """Knowledge reader: the ONLY place where the Master reads data (Spec §3, P4).
 
 Reads the ``telemetry`` bucket of InfluxDB (filtered by ``run_id``) and returns
@@ -56,6 +64,7 @@ class InfluxKnowledgeReader:
         return [record.values for table in tables for record in table.records]
 
     # ------------------------------------------------------------------ #
+    # Query Flux: "per questo run_id, l'ultimo valore di ogni campo negli ultimi 2 minuti reali".
     def _latest_flux(self) -> str:
         return f'''
 from(bucket: "{BUCKET}")
@@ -64,6 +73,8 @@ from(bucket: "{BUCKET}")
   |> last()
 '''
 
+    # Query Flux: storico di t_in, utilizzo, giri e velocita' ventole (rack) e umidita' (CRAC),
+    # messi in colonna (pivot) e filtrati sulla finestra di tempo simulato.
     def _history_flux(self, sim_time_now: float) -> str:
         # The real-time range must cover the simulated window: SIM_SPEEDUP >= 1 means
         # real duration <= simulated duration, so 1.2 x window (+ margin) is enough.

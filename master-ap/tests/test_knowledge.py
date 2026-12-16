@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: la costruzione della fotografia della sala dalle righe di InfluxDB. Dati completi ->
+# fotografia corretta; un campo mancante -> KnowledgeUnavailable (il Master non decide).
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Knowledge snapshot construction from InfluxDB rows (pure, no database)."""
 
 from __future__ import annotations

@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: Slave di un rack di server (ne esistono 3, rack_id 1..3).
+# Sonda    -> topic thermoshift/telemetry/rack/<id>: temperature in/out, utilizzo CPU, coda,
+#             giri ventola, stato ventola DICHIARATO, job persi, potenze.
+# Effettore <- topic thermoshift/commands/rack/<id>: frequenza CPU (f_cpu) e velocita' ventola (v_fan).
+# ============================================================================
 """Rack slave: getRackTelemetry(rackId) / setRackControls(rackId, f_cpu, v_fan) (Spec §2.1)."""
 
 from __future__ import annotations

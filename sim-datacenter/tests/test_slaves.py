@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: gli Slave. Le sonde pubblicano tutti i campi attesi; gli effettori accettano i comandi
+# validi e rifiutano quelli malformati (campi sconosciuti, testo al posto di numeri, vettori sbagliati).
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Slaves: Probe payloads and Effector validation (Spec §2.1)."""
 
 from __future__ import annotations

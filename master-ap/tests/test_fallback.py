@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: il Fallback Safety-First. Entra in emergenza al primo allarme critico, esce solo dopo 3
+# decisioni calme, rallenta la CPU solo se il modello fisico prevede che serva, e sceglie il livello piu' alto
+# che tiene il rack sotto soglia.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Safety-First fallback (Spec §5.1) and the SafeStrategy decorator."""
 
 from __future__ import annotations

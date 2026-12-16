@@ -1,3 +1,8 @@
+# ============================================================================
+# Ruolo nel sistema: crea i 7 Slave della sala, uno per risorsa gestita:
+#   loadbalancer, rack 1, rack 2, rack 3, crac, freecooling, facility (contatore di energia).
+# Gli Slave sono le parti Monitor (sonde) ed Execute (effettori) locali del pattern Master/Slave.
+# ============================================================================
 """Local slaves of the managed resources (Monitor + Execute, Spec §3)."""
 
 from __future__ import annotations

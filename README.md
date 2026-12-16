@@ -4,6 +4,8 @@ Sistema autonomo *self-adaptive* (MAPE-K, Master/Slave) per raffreddamento, gest
 
 * Specifica: [thermoshift_dc_specifica_tecnica_e_architetturale_NO_REFERENCES.md](thermoshift_dc_specifica_tecnica_e_architetturale_NO_REFERENCES.md)
 * Roadmap di implementazione: [ROADMAP.md](ROADMAP.md)
+* Architettura in linea di principio (chi fa cosa, dati, dove sta il MAPE-K): [docs/architettura.md](docs/architettura.md)
+* Dettaglio dei componenti dell'Iterazione 1: [docs/iterazione-1.md](docs/iterazione-1.md)
 
 ## Prerequisiti
 
@@ -65,14 +67,16 @@ Le credenziali sono **solo di sviluppo** e si cambiano in `.env`. Il token Influ
 
 ## Eseguire uno scenario
 
-Gli scenari sono in [config/scenarios/](config/scenarios/) (`baseline`, `fan_fault`). Esempio: guasto ventola, accelerato 20×, con un run_id dedicato:
+Gli scenari sono in [config/scenarios/](config/scenarios/) (`baseline`, `fan_fault`, `stress_test`). Esempio: guasto ventola, accelerato 20×, con un run_id dedicato:
 
 ```powershell
 $env:SCENARIO="fan_fault"; $env:SIM_SPEEDUP="20"; $env:RUN_ID="prova-guasto"
-docker compose up -d sim-datacenter sim-uncertainty
+docker compose up -d --force-recreate sim-datacenter sim-uncertainty master-ap
 ```
 
-In Grafana seleziona il run dal menu **Run**. Per tornare ai valori predefiniti, apri un nuovo terminale (o `Remove-Item Env:SCENARIO, Env:SIM_SPEEDUP, Env:RUN_ID`) e ripeti `docker compose up -d sim-datacenter sim-uncertainty`.
+I tre servizi vanno ricreati **insieme**: devono condividere lo stesso `run_id` (il Master legge da InfluxDB solo i dati del suo run) e partire nello stesso momento, altrimenti il simulatore avanza senza disturbi né controllo. Se lo stack è spento, avvia prima l'infrastruttura con `docker compose up -d mosquitto influxdb telegraf grafana`.
+
+In Grafana seleziona il run dal menu **Run**. Per tornare ai valori predefiniti, apri un nuovo terminale (o `Remove-Item Env:SCENARIO, Env:SIM_SPEEDUP, Env:RUN_ID`) e ripeti `docker compose up -d --force-recreate sim-datacenter sim-uncertainty master-ap`.
 
 ## Arresto
 

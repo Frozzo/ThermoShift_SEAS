@@ -1,3 +1,12 @@
+# ============================================================================
+# Ruolo nel sistema: la "fotografia della sala" su cui ragionano Analyze e Plan.
+# Cosa fa: trasforma le righe grezze lette da InfluxDB in oggetti ordinati:
+#   - ultima misura di ogni rack, del CRAC, dell'esterno, del bilanciatore e del contatore;
+#   - storico recente (ultimi 300 s simulati) di temperature, giri ventole e umidita'.
+# Se manca anche un solo dato obbligatorio solleva KnowledgeUnavailable e il Master salta il turno:
+# decidere con informazioni parziali e' peggio che non decidere (gli Slave mantengono l'ultimo comando).
+# E' una funzione "pura" (nessun accesso alla rete): si testa senza InfluxDB.
+# ============================================================================
 """Typed view of the Knowledge used by Analyze and Plan (Spec §3, P4).
 
 ``build_snapshot`` turns the raw rows of a Flux ``last()`` query into a
@@ -18,6 +27,7 @@ import numpy as np
 from thermoshift_core.models import N_RACKS
 
 # fields that every probe must provide for a snapshot to be usable
+# Campi che ogni sonda DEVE aver pubblicato perche' la fotografia sia utilizzabile.
 REQUIRED_FIELDS: Mapping[str, tuple[str, ...]] = {
     "rack": ("sim_time", "t_in", "t_out", "cpu_util", "queue_len", "fan_rpm", "fan_ok",
              "f_cpu", "v_fan", "power_kw"),
@@ -97,6 +107,8 @@ class History:
     rh_in: np.ndarray
 
 
+# La fotografia completa. sim_time e' quello della misura PIU' VECCHIA tra le ultime (scelta prudente);
+# age_s dice quanti secondi reali ha quella misura (serve a scartare dati vecchi).
 @dataclass(frozen=True)
 class KnowledgeSnapshot:
     sim_time: float    # simulated time of the OLDEST latest sample (conservative)
@@ -127,6 +139,7 @@ def _key(row: Mapping[str, Any]) -> str:
     return f"rack{row['rack_id']}" if m == "rack" else m
 
 
+# Righe dell'ultima misura di ogni sonda -> fotografia. Controlla che non manchi nulla.
 def build_snapshot(rows: Iterable[Mapping[str, Any]], now: datetime,
                    history: History | None = None) -> KnowledgeSnapshot:
     """Build a snapshot from rows ``{_measurement, rack_id?, _field, _value, _time}``.
@@ -174,6 +187,7 @@ def build_snapshot(rows: Iterable[Mapping[str, Any]], now: datetime,
     )
 
 
+# Righe dello storico -> serie temporali per rack (usate da trend e diagnosi ventole).
 def build_history(rows: Iterable[Mapping[str, Any]]) -> History:
     """Build the history from pivoted rows (one row per sample, fields as columns)."""
     per_rack: dict[int, list[Mapping[str, Any]]] = {i: [] for i in range(1, N_RACKS + 1)}

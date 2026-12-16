@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: Slave della serranda di free cooling (aria esterna).
+# Sonda    -> thermoshift/telemetry/freecooling: temperatura e umidita' ESTERNE, apertura, potenza.
+#             E' da qui che il Master "vede" il meteo.
+# Effettore <- thermoshift/commands/freecooling: apertura della serranda (a_fc).
+# ============================================================================
 """Free-cooling slave: getOutdoorEnvironment() / setFreeCoolingDamper(a_fc) (Spec §2.1)."""
 
 from __future__ import annotations

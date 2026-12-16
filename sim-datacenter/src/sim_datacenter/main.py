@@ -1,3 +1,14 @@
+# ============================================================================
+# Ruolo nel sistema: punto di avvio del container sim-datacenter ("python -m sim_datacenter.main").
+# Cosa fa, in ordine:
+#   1. legge la configurazione del run (config.py) e i parametri fisici (physics.yaml);
+#   2. crea l'impianto (Plant) e i 7 Slave;
+#   3. si collega a Mosquitto e si iscrive ai topic dei comandi (dal Master) e della
+#      simulazione (disturbi e guasti da sim-uncertainty);
+#   4. entra nel ciclo principale: un passo fisico di dt=5 s simulati ogni dt/SIM_SPEEDUP
+#      secondi reali; a ogni passo pubblica telemetria e orologio.
+# Comunica con: Mosquitto (pubblica telemetry/* e sim/clock; riceve commands/*, sim/disturbances, sim/faults).
+# ============================================================================
 """Entry point of the ``sim-datacenter`` container: ``python -m sim_datacenter.main``.
 
 Fixed-rate simulation loop: one physical step of ``dt`` simulated seconds every
@@ -55,6 +66,8 @@ def main() -> None:
                  len(runner.command_topics))
 
     client.on_connect = on_connect
+    # Ogni messaggio ricevuto (comando o input di simulazione) viene smistato dal runner.
+    # Arriva su un thread di rete separato: per questo Plant usa un lock.
     client.on_message = lambda _c, _u, msg: runner.handle_message(msg.topic, msg.payload)
 
     stop = threading.Event()
@@ -64,12 +77,14 @@ def main() -> None:
     connect_with_retry(client)
     client.loop_start()
 
+    # Quanti secondi reali tra un passo e l'altro: con dt=5 e SIM_SPEEDUP=10 -> 0.5 s.
     period = params.dt / cfg.speedup
     log.info("run_id=%s dt=%.1fs speedup=%.1fx -> one step every %.3fs real time | d=%s",
              cfg.run_id, params.dt, cfg.speedup, period, cfg.disturbances)
 
     next_tick = time.monotonic()
     try:
+        # Ciclo principale della simulazione: avanza, pubblica, aspetta il prossimo istante.
         while not stop.is_set():
             snap = runner.tick()
             if snap.k % cfg.summary_every == 0:

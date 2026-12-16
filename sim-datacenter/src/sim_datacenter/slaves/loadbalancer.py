@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: Slave del bilanciatore di carico.
+# Sonda    -> thermoshift/telemetry/loadbalancer: traffico in arrivo, coda globale, job serviti
+#             e persi, quote attuali per rack. E' da qui che il Master "vede" il traffico.
+# Effettore <- thermoshift/commands/loadbalancer: quote di traffico per i 3 rack (sommano a 1).
+# ============================================================================
 """Load balancer slave: getWorkloadMetrics() / setRoutingWeights(w1, w2, w3) (Spec §2.1).
 
 ``migrateActiveJobs(src, dst, n)`` is added in step 2.6.

@@ -1,3 +1,16 @@
+# ============================================================================
+# Ruolo nel sistema: genera l'andamento nel tempo di un disturbo (temperatura esterna, umidita'
+# esterna o traffico).
+# Un segnale e' la somma di:
+#   - valore medio;
+#   - ciclo giornaliero (es. piu' caldo alle 15);
+#   - gradini, anche con rampa (es. ondata di calore, picco di traffico);
+#   - deriva lenta casuale (variazioni di minuti/ore);
+#   - rumore bianco a ogni passo.
+# Riproducibilita': la parte casuale dipende solo da (seed, segnale, passo k). Stesso seed ->
+# stesso meteo e stesso traffico, anche se il container riparte. Cosi' strategie diverse si
+# confrontano a parita' di condizioni.
+# ============================================================================
 """Time profiles of the exogenous disturbances (Spec §6.2).
 
 A signal is the sum of independent, configurable components:
@@ -28,6 +41,7 @@ _DRIFT_COMPONENTS = 4
 _DRIFT_PERIOD_RANGE_S = (1200.0, 7200.0)  # 20 min .. 2 h
 
 
+# Un cambiamento a gradino (es. +16 gradi a 900 s raggiunti in 600 s di rampa).
 @dataclass(frozen=True)
 class StepChange:
     """A change of ``delta`` starting at ``at_s``, reached linearly over ``ramp_s`` seconds."""
@@ -44,6 +58,7 @@ class StepChange:
         return self.delta * min(1.0, (t - self.at_s) / self.ramp_s)
 
 
+# La "ricetta" di un segnale, letta dallo scenario YAML.
 @dataclass(frozen=True)
 class SignalProfile:
     mean: float
@@ -73,6 +88,7 @@ class SignalProfile:
         return self.mean + cycle + sum(s.value(t) for s in self.steps)
 
 
+# Calcola il valore del segnale a un dato istante, con la parte casuale riproducibile.
 class SignalGenerator:
     """Evaluates a :class:`SignalProfile` with seeded, reproducible randomness."""
 

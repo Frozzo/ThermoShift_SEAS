@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: Slave del condizionatore di sala (CRAC) con umidificatore e deumidificatore.
+# Sonda    -> thermoshift/telemetry/crac: potenza, temperatura di mandata, umidita' della sala,
+#             comandi in vigore e intensita' effettive dopo l'igrostato.
+# Effettore <- thermoshift/commands/crac: compressore (p_comp), ventilatori (v_crac),
+#             umidificatore (u_hum), deumidificatore (u_dehum).
+# ============================================================================
 """CRAC slave: getCracStatus() / setCracActuators(p_comp, v_crac, u_hum, u_dehum) (Spec §2.1)."""
 
 from __future__ import annotations

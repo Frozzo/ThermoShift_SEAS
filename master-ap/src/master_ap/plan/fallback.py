@@ -1,3 +1,16 @@
+# ============================================================================
+# Ruolo nel sistema: FALLBACK SAFETY-FIRST, la rete di sicurezza del Plan.
+# SafeStrategy "avvolge" la strategia normale (pattern Decorator):
+#   - in condizioni normali passa la decisione della strategia normale;
+#   - al primo ALLARME CRITICO dell'Analyze entra in emergenza (SafetyFirstFallback.apply):
+#       CRAC e ventole al 100 %, serranda aperta solo se l'aria esterna aiuta,
+#       umidificatore/deumidificatore al 100 % se l'umidita' e' vicina ai limiti,
+#       CPU rallentata sui rack piu' caldi;
+#   - esce dall'emergenza solo dopo 3 decisioni consecutive senza allarmi (isteresi).
+# Il livello di rallentamento CPU si sceglie con la FISICA CONDIVISA: si simulano i prossimi 30 s
+# (6 passi) per ogni livello candidato {100, 80, 60, 40, 20 %} e si prende il livello piu' alto che
+# tiene il rack sotto i 33 gradi. Le previsioni partono dalle misure e assumono disturbi costanti.
+# ============================================================================
 """Safety-First fallback (Spec §5.1) and the ``SafeStrategy`` decorator.
 
 ``SafeStrategy`` wraps ANY ``ControlStrategy`` (reactive baseline today, utility
@@ -45,6 +58,7 @@ class SafetyFirstFallback:
         self.params = params
 
     # ------------------------------------------------------------------ #
+    # La decisione di emergenza completa.
     def apply(self, s: KnowledgeSnapshot, analysis: AnalysisResult,
               base: ControlVector) -> tuple[ControlVector, list[str]]:
         why = ["EMERGENCY: CRAC 100%, rack fans 100%"]
@@ -82,12 +96,14 @@ class SafetyFirstFallback:
         return 0.0, 1.0
 
     # ------------------------------------------------------------------ #
+    # Quali rack rallentare: quelli in allarme o vicini alla soglia.
     def hot_racks(self, s: KnowledgeSnapshot, analysis: AnalysisResult) -> list[int]:
         """Racks with a thermal alert or within hot_margin of t_alert (0-based indices)."""
         alerted = {a.rack_id for a in analysis.alerts if a.rack_id is not None}
         return [i for i, r in enumerate(s.racks)
                 if r.rack_id in alerted or r.t_in >= self.t_alert - self.cfg.hot_margin]
 
+    # Previsione "cosa succederebbe se...": tutti i livelli candidati simulati insieme (vettorizzato).
     def predict(self, s: KnowledgeSnapshot, analysis: AnalysisResult,
                 control: ControlVector, hot: list[int]) -> np.ndarray:
         """Predicted FUTURE T_in for every throttle level: shape (levels, horizon_steps, racks).
@@ -112,12 +128,14 @@ class SafetyFirstFallback:
                             fan_ok=fan_ok, rh_in=np.array(s.crac.rh_in))
         dist = DisturbanceArrays(lambda_in=np.array(s.workload.lambda_in), t_ext=np.array(s.outdoor.t_ext),
                                  rh_ext=np.array(s.outdoor.rh_ext))
+        # 6 passi da 5 s con la stessa funzione step usata dal simulatore.
         trajectory = []
         for _ in range(self.cfg.horizon_steps):
             state = step(state, batch, dist, self.params).next_state
             trajectory.append(state.t_in)
         return np.stack(trajectory, axis=1)
 
+    # Quanto (e per quanto) la temperatura prevista supera la soglia: 0 = mai.
     def exceedance(self, trajectory: np.ndarray) -> np.ndarray:
         """Threshold exceedance Σ_k max(0, T_in(k) − t_alert) over the future: shape (levels, racks)."""
         return np.sum(np.maximum(0.0, trajectory - self.t_alert), axis=1)
@@ -144,6 +162,7 @@ class SafetyFirstFallback:
         return tuple(f_cpu)  # type: ignore[return-value]
 
 
+# Il Decorator: decide quando usare la strategia normale e quando l'emergenza.
 class SafeStrategy(ControlStrategy):
     """Decorator: inner strategy in normal operation, Safety-First fallback on critical alerts."""
 

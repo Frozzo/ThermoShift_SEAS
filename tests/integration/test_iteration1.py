@@ -1,3 +1,11 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: il TEST DI ACCETTAZIONE dell'Iterazione 1, su dati veri.
+# Non avvia nulla: legge da InfluxDB i risultati dei 3 scenari (baseline, fan_fault, stress_test)
+# eseguiti da tools/run_acceptance.ps1 e controlla i criteri (temperature sotto soglia, guasto scoperto
+# in tempo, nessun falso allarme, emergenza attivata e rientrata, ...).
+# Senza la variabile ACCEPTANCE_RUN_PREFIX viene saltato (nei normali test unitari).
+# ============================================================================
 """Acceptance test of Iteration 1 (ROADMAP step 1.7, tag v0.1.0).
 
 These tests do NOT start the stack: they verify, in InfluxDB, the outcome of the

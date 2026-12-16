@@ -1,3 +1,15 @@
+# ============================================================================
+# Ruolo nel sistema: l'elenco ufficiale degli "indirizzi" MQTT (topic) e della loro destinazione in InfluxDB.
+# Cosa fa: definisce in un solo posto i nomi dei topic, cosi' nessun servizio li scrive a mano:
+#   - telemetry/... : misure delle sonde degli Slave           (Slave  -> Knowledge)
+#   - commands/...  : comandi agli effettori degli Slave        (Master -> Slave)
+#   - events/alerts/analysis : sintomi, allarmi, metriche       (Analyze del Master -> Knowledge)
+#   - adaptation/plan        : registro di ogni decisione       (Plan del Master -> Knowledge)
+#   - sim/...       : messaggi interni della simulazione (orologio, disturbi, guasti)
+# BUCKET_ROUTING dice in quale bucket InfluxDB finisce ogni gruppo di topic: deve corrispondere
+# a telegraf/telegraf.conf (lo verifica tests/test_infrastructure.py).
+# Chi lo usa: tutti i servizi.
+# ============================================================================
 """MQTT topic hierarchy (Spec §2.2 + extensions decided in ROADMAP P5).
 
 Every component must build topic names through this module, never by hand.

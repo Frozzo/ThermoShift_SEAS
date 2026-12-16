@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: la fase Analyze. Pendenze esatte su serie note, disaster horizon, diagnosi ventole
+# (guasto silenzioso riconosciuto; il solo calore di un'ondata di calore NON basta), sintomi e allarmi.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Analyze v1: trends, disaster horizon, fan coherence diagnostics, symptoms and alerts."""
 
 from __future__ import annotations

@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: il modello delle code. I job si conservano (arrivati = serviti + in coda + persi),
+# la coda non supera il massimo, i job persi compaiono solo quando la coda trabocca.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Fluid queue model tests (Spec §1.3)."""
 
 from __future__ import annotations

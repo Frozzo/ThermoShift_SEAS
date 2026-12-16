@@ -103,7 +103,7 @@ services:
     volumes:
       - influxdb-data:/var/lib/influxdb2
       - influxdb-config:/etc/influxdb2
-      # crea i bucket "analysis" e "adaptation" al primo avvio
+      # crea i bucket "analysis", "adaptation" e "simulation" al primo avvio
       - ./influxdb/init:/docker-entrypoint-initdb.d:ro
     restart: unless-stopped
     healthcheck:

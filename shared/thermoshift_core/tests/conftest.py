@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Ruolo: preparazione comune ai test della libreria condivisa (pytest "fixture").
+# Fornisce: i parametri fisici letti da config/physics.yaml, uno stato/comando/disturbo "nominale"
+# e funzioni per creare varianti dei parametri (es. per verificare che valori errati vengano rifiutati).
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 from __future__ import annotations
 
 import copy

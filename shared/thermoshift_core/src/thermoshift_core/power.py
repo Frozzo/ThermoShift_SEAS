@@ -1,3 +1,10 @@
+# ============================================================================
+# Ruolo nel sistema: modello dei consumi elettrici e del PUE.
+# Cosa fa: calcola la potenza di server, ventole, compressore, ventilatori CRAC, umidificatore,
+#          deumidificatore e serranda; poi potenza IT, potenza di raffreddamento, totale e
+#          PUE = totale / IT (piu' vicino a 1 = piu' efficiente).
+# Chi lo usa: physics.step. I valori finiscono nella telemetria degli Slave crac/facility/rack.
+# ============================================================================
 """Electrical power model and PUE (Spec §1.3).
 
 Humidifier and dehumidifier power are computed on the **effective** intensities
@@ -42,10 +49,12 @@ def compute_power(
     params: PhysicsParams,
 ) -> PowerBreakdown:
     """Compute the power breakdown (vectorized; rack arrays have a trailing axis of 3)."""
+    # Server: consumo da inattivo + quota proporzionale al lavoro svolto.
     p_srv = params.p_idle + (params.p_peak - params.p_idle) * util * f_cpu
     p_fan = params.p_fan_max * np.power(v_fan, 3) * fan_ok  # fan affinity law
     p_comp_kw = params.p_comp_max * np.asarray(p_comp, dtype=float)
     p_cfan = params.p_cfan_max * np.power(np.asarray(v_crac, dtype=float), 3)
+    # Umidificatore/deumidificatore: si usano le intensita' EFFETTIVE (zero nella banda morta).
     p_hum = params.p_hum_max * np.asarray(u_hum_eff, dtype=float)
     p_dehum = params.p_dehum_max * np.asarray(u_dehum_eff, dtype=float)
     p_fc = params.p_fc_max * np.asarray(a_fc, dtype=float)

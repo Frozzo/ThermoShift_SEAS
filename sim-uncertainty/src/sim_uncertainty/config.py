@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: impostazioni del run di sim-uncertainty, lette dalle variabili d'ambiente.
+# RUN_ID (nome dell'esperimento), SCENARIO (es. "stress_test" -> config/scenarios/stress_test.yaml),
+# SCENARIOS_DIR (cartella degli scenari nel container), SEED (opzionale: sostituisce il seed
+# dello scenario per ripetere lo stesso esperimento con un "caso" diverso).
+# ============================================================================
 """Runtime configuration of sim-uncertainty, from environment variables."""
 
 from __future__ import annotations

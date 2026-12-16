@@ -1,3 +1,13 @@
+# ============================================================================
+# Ruolo nel sistema: comportamento comune a tutti gli Slave.
+# Uno Slave ha due compiti:
+#   - SONDA (Monitor locale): trasforma la fotografia dell'impianto in un messaggio JSON di
+#     telemetria, con run_id, sim_time e i campi della propria risorsa;
+#   - EFFETTORE (Execute locale): riceve un comando JSON dal Master, lo valida (campi ammessi,
+#     numeri finiti, vettori di 3 elementi) e lo applica all'impianto.
+# Gli Slave NON decidono nulla. La validazione sta qui perche' e' l'ultima barriera prima
+# dell'impianto: nemmeno un Master difettoso puo' portare un attuatore fuori dai limiti fisici.
+# ============================================================================
 """Base class of the local slaves (Spec §2, §3).
 
 A slave is the touchpoint of one managed resource and has two duties:
@@ -81,6 +91,8 @@ class Slave(ABC):
     def probe(self, snap: PlantSnapshot) -> dict[str, Any]:
         """Resource-specific telemetry fields (flat: no nested objects or lists)."""
 
+    # Messaggio di telemetria completo: intestazione comune + campi specifici della risorsa
+    # + contatori dei comandi accettati/rifiutati/corretti (utili per il debug in Grafana).
     def telemetry(self, snap: PlantSnapshot, run_id: str) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "run_id": run_id,
@@ -100,6 +112,7 @@ class Slave(ABC):
     # ------------------------------------------------------------------ #
     # Effector
     # ------------------------------------------------------------------ #
+    # Percorso di un comando: parse (validazione) -> _apply (modifica dell'impianto) -> esito.
     def handle_command(self, payload: Mapping[str, Any]) -> CommandResult:
         """Validate and apply a command; never raises on bad input."""
         try:

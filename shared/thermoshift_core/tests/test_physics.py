@@ -1,3 +1,11 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: che le equazioni fisiche si comportino come la fisica vera.
+# Esempi: piu' carico -> piu' caldo; piu' ventola -> piu' fresco; ventola guasta -> si scalda;
+# igrostato spento nella banda 40-55 %; calcolo di 1 sala e di N piani in parallelo danno lo stesso
+# risultato; la calibrazione (guasto + pieno carico -> oltre 35 gradi) e' rispettata.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Physical-property tests of the thermo-hygrometric dynamics (ROADMAP step 1.1)."""
 
 from __future__ import annotations

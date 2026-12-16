@@ -1,3 +1,14 @@
+# ============================================================================
+# Ruolo nel sistema: punto di avvio del container master-ap ("python -m master_ap.main").
+# Cosa fa, in ordine:
+#   1. legge le impostazioni del run (variabili d'ambiente) e le regole del Master (controller.yaml);
+#   2. carica la STESSA fisica del simulatore (physics.yaml), usata per le previsioni;
+#   3. monta i pezzi del MAPE-K: lettore della Knowledge, Analyzer, strategia (avvolta dal
+#      Fallback), dispatcher dei comandi;
+#   4. ogni poll_interval_s secondi REALI (1 s) chiama loop.run_once(): sara' il ciclo stesso a
+#      decidere se e' passato abbastanza tempo SIMULATO (15 s) per una nuova decisione.
+# Comunica con: InfluxDB (lettura) e Mosquitto (pubblicazione di comandi, analisi, decisioni).
+# ============================================================================
 """Entry point of the ``master-ap`` container: ``python -m master_ap.main``."""
 
 from __future__ import annotations
@@ -35,6 +46,7 @@ def main() -> None:
 
     reader = InfluxKnowledgeReader(cfg.influx_url, cfg.influx_token, cfg.influx_org, cfg.run_id,
                                    history_window_s=controller.timing.history_window_s)
+    # Montaggio del ciclo MAPE-K: ogni pezzo e' sostituibile (es. un'altra strategia in Iterazione 2).
     loop = MapeLoop(
         reader=reader,
         analyzer=Analyzer(controller, params),

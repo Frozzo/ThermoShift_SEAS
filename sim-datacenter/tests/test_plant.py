@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: l'impianto. Il tempo avanza di dt a ogni tick, la fotografia di un passo e' coerente
+# (stato, comandi e disturbi dello stesso passo), i comandi fuori scala vengono corretti.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Plant: time advancement, snapshot consistency, control updates."""
 
 from __future__ import annotations

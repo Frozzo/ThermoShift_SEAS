@@ -1,3 +1,9 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Cosa verifica: modelli dei dati (correzione dei comandi fuori scala, quote che sommano a 1),
+# validazione di physics.yaml (valori impossibili rifiutati), nomi dei topic, codifica JSON.
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 """Data model, parameter validation, topics and messaging tests."""
 
 from __future__ import annotations

@@ -1,3 +1,12 @@
+# ============================================================================
+# Ruolo nel sistema: interpreta i messaggi che arrivano da sim-uncertainty.
+# Cosa fa: controlla e traduce
+#   - thermoshift/sim/disturbances -> nuovi disturbi (traffico, temperatura e umidita' esterne);
+#   - thermoshift/sim/faults       -> guasto ("fail", modo "reported" o "silent") o riparazione ("repair")
+#                                     della ventola di un rack.
+# Messaggi malformati vengono scartati e la sala resta invariata.
+# Questi NON sono punti di contatto del MAPE-K: il Master non li vede.
+# ============================================================================
 """Simulation-internal inputs coming from sim-uncertainty (Spec §6.2).
 
 * ``thermoshift/sim/disturbances``: new exogenous disturbances d(k) for the next step;

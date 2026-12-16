@@ -1,3 +1,7 @@
+# ============================================================================
+# Ruolo nel sistema: contatore di energia della sala (solo sonda, nessun comando).
+# Sonda -> thermoshift/telemetry/facility: potenza IT, potenza di raffreddamento, totale e PUE.
+# ============================================================================
 """Facility energy meter: probe-only slave publishing P_IT, P_cool, P_tot and PUE (Spec §1.3, §2.2)."""
 
 from __future__ import annotations

@@ -1,3 +1,8 @@
+# ============================================================================
+# Ruolo nel sistema: test automatici.
+# Ruolo: preparazione comune ai test di sim-uncertainty (percorso della cartella config/scenarios).
+# Si esegue con: docker compose --profile test run --rm tests
+# ============================================================================
 from __future__ import annotations
 
 from pathlib import Path

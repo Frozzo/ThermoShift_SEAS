@@ -1,3 +1,16 @@
+# ============================================================================
+# Ruolo nel sistema: il "collante" tra impianto, Slave e MQTT.
+# Cosa fa a ogni passo (tick):
+#   1. fa avanzare l'impianto di un passo;
+#   2. chiede a ciascuno dei 7 Slave la sua telemetria e la pubblica sul topic dello Slave;
+#   3. pubblica l'orologio simulato (thermoshift/sim/clock): sim-uncertainty risponde con i
+#      disturbi del passo successivo.
+# Quando arriva un messaggio (handle_message):
+#   - comandi del Master (commands/*)            -> all'effettore dello Slave giusto;
+#   - disturbi/guasti di sim-uncertainty (sim/*) -> all'impianto.
+# Non dipende direttamente dalla libreria MQTT: riceve una funzione "publish", cosi' e' testabile
+# senza broker (vedi sim-datacenter/tests/test_runner_config.py).
+# ============================================================================
 """Glue between plant, slaves and the message bus.
 
 The runner is independent from paho-mqtt: it receives a ``publish(topic, payload)``
@@ -53,6 +66,7 @@ class SimulationRunner:
         snap = self.plant.tick()
         for slave in self.slaves:
             self.publish(slave.telemetry_topic, encode(slave.telemetry(snap, self.run_id)))
+        # L'orologio: unico riferimento temporale di tutta la simulazione.
         self.publish(topics.SIM_CLOCK, encode({
             "run_id": self.run_id,
             "step": snap.k,
@@ -82,6 +96,8 @@ class SimulationRunner:
             return CommandResult(status="rejected", applied={}, error=f"malformed JSON: {exc}")
         return slave.handle_command(payload)
 
+    # Ingressi dall'ambiente simulato: NON sono comandi del Master, rappresentano cio' che
+    # succede nel mondo (meteo, traffico, guasti).
     def _handle_sim_input(self, topic: str, raw: bytes) -> str | None:
         try:
             payload: dict[str, Any] = decode(raw)

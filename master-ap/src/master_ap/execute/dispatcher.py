@@ -1,3 +1,11 @@
+# ============================================================================
+# Ruolo nel sistema: traduce la decisione in comandi MQTT, uno per risorsa.
+# Cosa fa: divide il vettore di comandi in 6 messaggi (loadbalancer, crac, freecooling, rack/1-3),
+#          li confronta con gli ultimi inviati e pubblica SOLO quelli cambiati (meno traffico, e
+#          la stabilita' degli attuatori diventa misurabile). Periodicamente li rimanda tutti (resync).
+# Ogni comando porta run_id, source, numero di sequenza e sim_time.
+# Comunica con: Mosquitto (topic thermoshift/commands/...), ascoltati dagli Slave di sim-datacenter.
+# ============================================================================
 """Execute dispatch: turn a ``ControlVector`` into per-resource commands (Spec §2.1).
 
 The physical execution happens in the slaves' effectors (decentralized Execute);
@@ -22,6 +30,7 @@ Publisher = Callable[[str, bytes], None]
 _TOL = 1e-3
 
 
+# Vettore di comandi -> {topic: contenuto del comando}.
 def commands_for(control: ControlVector) -> dict[str, dict[str, Any]]:
     """Map a control vector to the effector payloads of Spec §2.1 (topic -> command)."""
     cmds: dict[str, dict[str, Any]] = {
