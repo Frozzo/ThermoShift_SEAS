@@ -10,6 +10,7 @@ description: >
   Clima e traffico nominali (come baseline).
 seed: 42
 start_hour: 8.0
+duration_s: 2400         # durata usata dal test di accettazione (step 1.7): copre guasto e rilevamento
 
 weather:
   t_ext:

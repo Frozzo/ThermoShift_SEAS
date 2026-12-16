@@ -11,7 +11,7 @@ from master_ap.plan.reactive import ReactiveThresholdStrategy
 
 @pytest.fixture
 def strategy(controller, params) -> ReactiveThresholdStrategy:
-    return build_strategy("reactive", controller, params)
+    return build_strategy("reactive", controller, params, safe=False)  # the bare baseline
 
 
 def decide(strategy, s, analysis=None):

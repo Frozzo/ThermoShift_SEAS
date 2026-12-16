@@ -35,10 +35,16 @@ class ControlStrategy(ABC):
         """Compute the control vector u(k) from the observed state and the analysis."""
 
 
-def build_strategy(name: str, config: ControllerConfig, params: PhysicsParams) -> ControlStrategy:
+def build_strategy(name: str, config: ControllerConfig, params: PhysicsParams,
+                   safe: bool = True) -> ControlStrategy:
+    """Build the named strategy, wrapped by the Safety-First decorator (step 1.7) unless ``safe=False``."""
+    from master_ap.plan.fallback import SafeStrategy, SafetyFirstFallback
     from master_ap.plan.reactive import ReactiveThresholdStrategy
 
     registry = {ReactiveThresholdStrategy.name: lambda: ReactiveThresholdStrategy(config, params)}
     if name not in registry:
         raise ValueError(f"unknown strategy {name!r}; available: {sorted(registry)}")
-    return registry[name]()
+    inner = registry[name]()
+    if not safe:
+        return inner
+    return SafeStrategy(inner, SafetyFirstFallback(config, params), config.fallback.exit_calm_cycles)

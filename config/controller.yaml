@@ -42,6 +42,20 @@ analyze:
     suspect_confidence: 0.6 # confidenza oltre la quale la ventola è considerata guasta
 
 # --------------------------------------------------------------------------- #
+# Fallback Safety-First (Spec §5.1) — step 1.7
+# Avvolge QUALSIASI strategia (decorator SafeStrategy): con un allarme critico di Analyze
+# la strategia viene scavalcata dalla modalità di emergenza.
+# --------------------------------------------------------------------------- #
+fallback:
+  exit_calm_cycles: 3       # esce dall'emergenza dopo N decisioni consecutive senza allarmi critici
+  hot_margin: 1.0           # rack "caldo" (candidato al throttling) se T_in >= t_alert - hot_margin
+  # CPU throttling: livelli candidati di f_cpu, dal più alto al più basso. Per ogni rack caldo
+  # si sceglie il PIÙ ALTO che, simulando horizon_steps passi col modello fisico condiviso,
+  # mantiene T_in sotto analyze.t_alert; se nessuno ci riesce, quello che minimizza T_in.
+  throttle_levels: [1.0, 0.8, 0.6, 0.4, 0.2]
+  horizon_steps: 6          # 6 × 5 s = 30 s simulati di previsione
+
+# --------------------------------------------------------------------------- #
 # Baseline reattiva a soglie fisse (Spec §7: termine di confronto del Planner)
 # --------------------------------------------------------------------------- #
 reactive:

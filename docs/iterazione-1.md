@@ -33,7 +33,7 @@ Il *Planner* predittivo con utility function **non** fa parte di questa iterazio
 | 1.4 | `sim-uncertainty`: disturbi e guasti | ✅ completato e verificato (30 + 17 test, scenario `fan_fault` dal vivo) |
 | 1.5 | `master-ap`: loop MAPE e baseline reattiva | ✅ completato e verificato (46 test, `baseline` e `fan_fault` dal vivo) |
 | 1.6 | Analyze v1: trend, disaster horizon, diagnostica ventole | ✅ completato e verificato (32 nuovi test; guasto silent rilevato in 10 s, 0 job persi) |
-| 1.7 | Fallback Safety-First + test di accettazione | ⏳ da fare |
+| 1.7 | Fallback Safety-First + test di accettazione | ✅ completato e verificato (14 nuovi test; **accettazione superata** sui 3 scenari) |
 
 ---
 
@@ -448,7 +448,7 @@ Dallo step 1.6 c'è anche la riga **"Analyze: caratteristiche indotte, sintomi e
 | *Confidenza guasto ventola* | $c_i$ per rack, con linea e area rossa sopra la soglia 0.6 |
 | *Sintomi e allarmi recenti* | tabella degli ultimi 100 sintomi e allarmi: ora, categoria, tipo, gravità, messaggio |
 
-La variabile **Run** in alto (`run_id`, letta dai tag di InfluxDB) filtra tutti i pannelli. Servirà per confrontare run diversi nell'Iterazione 3. La dashboard si aggiorna ogni 5 s. Gli eventi di emergenza arrivano nello step 1.7.
+La variabile **Run** in alto (`run_id`, letta dai tag di InfluxDB) filtra tutti i pannelli. Servirà per confrontare run diversi nell'Iterazione 3. La dashboard si aggiorna ogni 5 s. Dallo step 1.7 c'è anche la riga **"Fallback Safety-First"**: *Modalità di emergenza* (1 = fallback attivo, area rossa) e *Frequenza CPU comandata* (`f_cpu_1..3`, valori < 1 = throttling).
 
 **Che cosa esegue.**
 * Il server Grafana sulla porta **3000**.
@@ -473,7 +473,7 @@ La variabile **Run** in alto (`run_id`, letta dai tag di InfluxDB) filtra tutti 
 | **Ruolo MAPE-K** | **Analyze** e **Plan** centralizzati; avvio dell'**Execute** tramite comandi agli Slave |
 | **Tecnologia** | Container `python:3.12-slim` ([../master-ap/Dockerfile](../master-ap/Dockerfile)), pacchetto `master_ap` + `thermoshift_core`, `influxdb-client`, `paho-mqtt`, SciPy (regressioni di Analyze) |
 | **Configurazione** | `MASTER_STRATEGY` (oggi `reactive`), `RUN_ID`, credenziali InfluxDB; politica di controllo in [../config/controller.yaml](../config/controller.yaml); parametri fisici condivisi in `config/physics.yaml` |
-| **Stato** | ✅ Step 1.5 (scheletro MAPE + Knowledge reader + baseline reattiva + dispatcher); ✅ Step 1.6 (Analyze v1 + esclusione nei limiti della capacità); 78 test, verificato dal vivo; ⏳ 1.7 (fallback) |
+| **Stato** | ✅ Step 1.5 (scheletro MAPE + Knowledge reader + baseline reattiva + dispatcher); ✅ Step 1.6 (Analyze v1 + esclusione nei limiti della capacità); ✅ Step 1.7 (fallback Safety-First); 92 test, accettazione superata |
 
 **Che cosa fa.** È il "cervello" del sistema. A intervalli regolari guarda lo stato del Data Center, capisce se qualcosa sta andando storto o sta per farlo, decide i nuovi valori degli attuatori e li invia agli Slave.
 
@@ -548,13 +548,23 @@ I sotto-componenti, uno per package Python:
 
   *Interpretazione dell'isteresi igrometrica.* La Spec dice "umidificatore attivato sotto la fascia 35–40 % finché $RH_{in}$ non rientra sopra il 40 %". L'abbiamo implementata con accensione **dentro** la fascia (sotto 37 %) e spegnimento al rientro in banda morta (40 %); per il deumidificatore, simmetricamente, accensione sopra 58 % e spegnimento a 55 %. I valori sono configurabili, e la configurazione viene validata (deve valere `20 < hum_on < hum_off ≤ dehum_off < dehum_on < 80`).
 
-* **`SafeStrategy` + `SafetyFirstFallback`** (step 1.7, previsto): un *decorator* che avvolge la strategia. Se Analyze segnala un allarme critico, ignora la strategia interna e applica la modalità di emergenza della Spec §5.1:
-    * CRAC al 100 %;
-    * serrande chiuse se l'esterno è sfavorevole;
-    * hum/dehum al 100 % vicino ai limiti;
-    * *CPU throttling* sui rack più caldi.
+* **`SafeStrategy` + `SafetyFirstFallback`** (step 1.7; [fallback.py](../master-ap/src/master_ap/plan/fallback.py)). È un *decorator*: `build_strategy()` avvolge **sempre** la strategia scelta, oggi la baseline e dallo step 2.4 il Planner. Sezione `fallback` di `controller.yaml`.
+  * **Ingresso:** basta un **allarme critico** di Analyze (`T_IN_HIGH`, `DISASTER_HORIZON`, `RH_CRITICAL`).
+  * **Uscita con isteresi:** dopo **3 decisioni consecutive senza allarmi critici**. Un nuovo allarme durante l'attesa azzera il conteggio; il registro delle decisioni conta le attivazioni (`emergency_activations`).
+  * **Azioni di emergenza** (Spec §5.1):
 
-    Esce dall'emergenza solo dopo M cicli consecutivi senza allarmi, per evitare oscillazioni.
+| Attuatore | In emergenza |
+| :--- | :--- |
+| Compressore, ventilatori CRAC, ventole dei rack | 100 % |
+| Serrande | 100 % solo se l'aria esterna è favorevole (ΔT ≥ 3 °C, $RH_{ext}$ in 30–65 %, nessun peggioramento di $RH_{in}$), altrimenti chiuse |
+| Umidificatore / deumidificatore | 100 % con un allarme `RH_CRITICAL` (verso il centro della banda); altrimenti come la strategia interna |
+| Routing | invariato rispetto alla strategia interna (esclusione dei guasti nei limiti della capacità, pesi per margine termico) |
+| $f_{cpu}$ dei rack **caldi** (allarme oppure $T_{in} \ge 32$ °C) | **scelto con il modello fisico condiviso**, vedi sotto |
+
+  * **Throttling con il modello.** Per ogni rack caldo il fallback simula 30 s (6 passi) con `thermoshift_core.step()` per i livelli $f_{cpu} \in \{1.0, 0.8, 0.6, 0.4, 0.2\}$, in un'unica chiamata vettoriale e con le ventole sospette considerate ferme. Calcola poi il **superamento previsto** $\sum_k \max(0, \hat T_{in}(k) - 33)$ e sceglie il **livello più alto con superamento nullo**; se nessuno lo ha, quello con superamento minimo. Questo implementa alla lettera "l'azione che minimizza il superamento delle soglie" della Spec §5.1.
+
+    È anche il **primo uso del modello fisico condiviso da parte del Master**: la stessa fisica del simulatore, come previsto dalla *Single Source of Truth*. Un effetto utile: se il raffreddamento di emergenza basta da solo, il modello lo prevede e **non rallenta** inutilmente i server.
+  * **Difetto trovato dai test e corretto.** La prima versione cercava il livello con "massimo di $T_{in}$ sotto 33 °C", **includendo il valore attuale**. Con un rack già sopra soglia nessun livello risultava sicuro, il ripiego trovava valori a pari merito e sceglieva $f_{cpu} = 1$: proprio nel caso più grave il throttling non scattava. Il criterio è stato sostituito dal superamento calcolato sui soli stati futuri.
 
 **d) `execute/` — Dispatcher** ([dispatcher.py](../master-ap/src/master_ap/execute/dispatcher.py))
 * *Che cosa fa:* traduce la decisione astratta in messaggi concreti per ciascuno Slave, con i payload del contratto Effector della Spec §2.1. L'esecuzione fisica vera avviene negli Effector degli Slave: è l'Execute decentralizzato.
@@ -624,11 +634,11 @@ I sotto-componenti, uno per package Python:
 * `docker compose --profile test run --rm tests` lancia `pytest` sui percorsi elencati in `pytest.ini`:
   * `shared/thermoshift_core/tests`, 45 test;
   * `sim-datacenter/tests`, 61 test (44 dello step 1.2 + 17 su guasti, clock e disturbi dello step 1.4);
-  * `sim-uncertainty/tests`, 30 test;
-  * `master-ap/tests`, 78 test (46 dello step 1.5 + 32 di Analyze e routing dello step 1.6);
+  * `sim-uncertainty/tests`, 31 test;
+  * `master-ap/tests`, 92 test (46 dello step 1.5 + 32 di Analyze e routing dello step 1.6 + 14 del fallback Safety-First dello step 1.7);
   * `tests/test_infrastructure.py`, 7 test. Senza avviare lo stack, controllano che la configurazione resti coerente con il codice: l'instradamento topic → bucket di Telegraf coincide con `topics.BUCKET_ROUTING`; ogni topic di telemetria ha esattamente una regola di parsing; i bucket usati esistono; lo script di init ha fine riga LF; i pannelli Grafana usano la datasource provisionata; Telegraf e Grafana hanno lo stesso token di InfluxDB.
 
-  Totale attuale: **221 test**. Nello step 1.7 si aggiunge il test di integrazione `tests/integration/test_iteration1.py`.
+  Totale: **236 test unitari** + **3 test di accettazione** (`tests/integration/test_iteration1.py`), che vengono saltati se manca `ACCEPTANCE_RUN_PREFIX` e si eseguono con `tools/run_acceptance.ps1` (Sezione 5).
 * **Codice sempre aggiornato senza ricostruire:** il repository è montato in `/workspace` e `PYTHONPATH` punta ai sorgenti montati, che hanno la precedenza sul pacchetto installato nell'immagine. L'immagine va ricostruita (`docker compose --profile test build tests`) solo quando cambiano le dipendenze nel `pyproject.toml`.
 * `THERMOSHIFT_PHYSICS_CONFIG=/workspace/config/physics.yaml`: i test usano lo stesso file di parametri dei servizi.
 * Grazie al profilo `test`, il servizio non parte con un normale `docker compose up`.
@@ -653,16 +663,40 @@ Esempio con lo scenario `fan_fault`, guasto *silent* sul rack 2:
 
 ## 5. Test di accettazione dell'Iterazione 1
 
-| Scenario | Criterio di successo |
-| :--- | :--- |
-| `baseline` | 0 campioni con $T_{in,i} \ge 35$ °C; 0 campioni con $RH_{in}$ fuori da 20–80 % |
-| `fan_fault` | Guasto rilevato entro K cicli (misurato nello step 1.6: 1 ciclo, 10 s simulati); nessuna violazione termica; rack guasto escluso dal routing nei limiti della capacità residua; 0 job scartati |
-| `stress_test` | Almeno un'attivazione del fallback di emergenza, seguita dal rientro in modalità normale |
+**Esito: ✅ SUPERATO** (run `acc-3`, 2026-12-15, `SIM_SPEEDUP = 20`).
 
-Comando (disponibile dallo step 1.7):
+**Come si esegue.**
 ```powershell
-docker compose --profile test run --rm tests pytest tests/integration/test_iteration1.py -v
+powershell -ExecutionPolicy Bypass -File tools\run_acceptance.ps1            # circa 8 minuti
 ```
+Lo script [../tools/run_acceptance.ps1](../tools/run_acceptance.ps1) fa quattro cose:
+1. avvia lo stack;
+2. esegue in sequenza i tre scenari, ciascuno con `RUN_ID = <prefisso>-<scenario>`, fino alla `duration_s` dichiarata nel suo YAML, leggendo da InfluxDB il tempo simulato raggiunto;
+3. lancia `pytest tests/integration` nel container `tests`. I test ([../tests/integration/test_iteration1.py](../tests/integration/test_iteration1.py)) **leggono i run da InfluxDB** e confrontano i risultati con la verità di riferimento del bucket `simulation`;
+4. riporta lo stack alla configurazione di default.
+
+Senza `ACCEPTANCE_RUN_PREFIX` i test di integrazione vengono saltati, così il normale `pytest` resta veloce.
+
+**Scenario `stress_test`** ([../config/scenarios/stress_test.yaml](../config/scenarios/stress_test.yaml)):
+* guasto *silent* della ventola del rack 2 a 600 s;
+* ondata di calore da 900 s ($T_{ext}$ +16 °C in 10 minuti, quindi niente free cooling);
+* picco di traffico da 1200 a 2400 s ($\lambda_{in}$ da circa 70 a circa 110 job/s).
+
+Con i rack sani saturi, l'eccedenza finisce sul rack guasto.
+
+| Scenario | Criterio di successo | Risultato misurato |
+| :--- | :--- | :--- |
+| `baseline` (1800 s) | $T_{in} < 35$ °C; $RH_{in}$ in 20–80 %; 0 job scartati; fallback mai attivo | ✅ $T_{in}$ max **24.2 °C**; $RH_{in}$ 47–55.1 %; **0** job scartati; nessuna emergenza; PUE medio 1.39 |
+| `fan_fault` (2400 s) | come sopra + guasto silent rilevato entro 60 s; nessun falso positivo; dopo il rilevamento $w_2 \le 0.2$ | ✅ rilevamento **+25 s**; nessun falso positivo su rack 1 e 3; $T_{in}$ max **24.3 °C**; **0** job scartati; PUE medio 1.42 |
+| `stress_test` (3300 s) | $T_{in} < 35$ °C, $RH_{in}$ in 20–80 %; il fallback si attiva **e poi rientra** | ✅ guasto rilevato **+20 s**; allarmi `DISASTER_HORIZON` (da 1300 s) e `T_IN_HIGH` (1680–2360 s) sul rack 2; **emergenza per 33 decisioni (1300–2400 s)** con throttling del rack 2 fino a $f_{cpu} = 0.2$; $T_{in}$ max **33.5 °C**; rientro in modalità normale dopo il calo del traffico |
+
+**Limite noto, da migliorare nell'Iterazione 2.** In `stress_test` l'Hard Goal 1 è rispettato (33.5 °C) **al prezzo di 1473 job scartati**, circa l'1 % del traffico del picco. È il comportamento *safety-first* richiesto dalla Spec §5.1: il rack guasto, che riceve l'eccedenza, viene rallentato per proteggere l'hardware. Questo valore è il **termine di confronto** per il Planner a utility. Prevedendo l'evoluzione, potrà anticipare le azioni (CRAC al massimo prima che scatti l'allarme, migrazioni di job nello step 2.6) e ridurre i job scartati a parità di sicurezza.
+
+**Due difetti dello script di orchestrazione trovati durante l'esecuzione**, entrambi propri di Windows PowerShell 5.1 e non del sistema:
+1. con `$ErrorActionPreference = "Stop"`, le righe di avanzamento che `docker compose` scrive su stderr venivano trattate come errori fatali;
+2. eseguito come processo separato, PowerShell anteponeva un **BOM UTF-8** al testo inviato in pipe a `influx query`, e Flux rifiutava la query (`invalid statement`).
+
+Il secondo è stato risolto passando la query in base64 negli argomenti. Lo script ora mostra gli errori di InfluxDB invece di trattarli come "tempo simulato 0".
 
 ---
 
@@ -677,3 +711,4 @@ docker compose --profile test run --rm tests pytest tests/integration/test_itera
 | 1.4 | 2026-12-15 | **P8 deciso** (Spec §6.2: guasti `reported`/`silent`, riparazione; disturbi sincronizzati sul clock simulato; bucket *ground truth* `simulation`, Spec §2.2). `sim-uncertainty`: profili (ciclo giornaliero, gradini, deriva, rumore deterministico da seed), scenari YAML con validazione rigorosa (`baseline`, `fan_fault`), iniettore guidato da `thermoshift/sim/clock`. `sim-datacenter`: integrità fisica e flag riportato separati, pubblicazione del clock, ricezione e validazione di disturbi e guasti. Telegraf: quarto input → bucket `simulation`. **Verifica:** 143/143 test. Un test sulla lisciatura della deriva aveva una soglia arbitraria: sostituita con autocorrelazione e limite analitico. Integrazione: guasto silent esattamente a t = 600 s, rack 2 oltre i 35 °C a t = 1200 s in assenza di controllo, ground truth in InfluxDB. |
 | 1.5 | 2026-12-15 | **P4 deciso** (Spec §3: il Master legge solo da InfluxDB; ritmo sul tempo simulato osservato; nessuna decisione con dati vecchi o incompleti). `master-ap`: Knowledge reader (istantanea + storico, costruzione pura e testata), Analyze segnaposto, Strategy Pattern (`ControlStrategy`, `Decision`, `build_strategy`), `ReactiveThresholdStrategy` senza stato configurata da `config/controller.yaml`, dispatcher dei soli comandi cambiati con resync periodico, registro delle decisioni su `adaptation/plan`; Telegraf: tag `strategy`; Grafana: riga "Decisioni del Master"; immagine `tests` con tutti i pacchetti. **Verifica:** 189/189 test. Difetto trovato dal vivo e corretto: le serrande cambiavano in 34 decisioni su 67 per il rumore di $T_{ext}$; con la banda morta 0.1 sul comando i cambi sono scesi a 6 e i comandi inviati da 67 a 42. `baseline`: $T_{in}$ ≤ 24.0 °C, $RH_{in}$ 47–55 %. `fan_fault` silent: $T_{in,2}$ massimo 29.3 °C (41.9 °C senza Master), 0 job scartati. |
 | 1.6 | 2026-12-15 | Analyze v1 (`trends.py` con regressione SciPy su finestra in tempo simulato, `horizon.py`, `anomaly.py` con diagnostica di coerenza a doppia evidenza RPM + termica, `analyzer.py` con sintomi e allarmi, `messages.py`); pubblicazione su `analysis/metrics`, `events/symptoms` e `alerts/safety`; boost delle ventole sane; sezione `analyze` in `controller.yaml`; tag di sintomi e allarmi in Telegraf; riga Grafana "Analyze". Spec §4.1–4.2 aggiornate (soglie di isteresi, regole di calcolo, conciliazione Hard Goal 1/2). **Verifica:** 221/221 test. **Difetto trovato dal vivo e corretto:** l'esclusione totale del rack guasto scartava 3676 job (Hard Goal 2 violato, capacità sana 70 job/s per $\lambda \approx 70$); con l'esclusione nei limiti della capacità i job scartati sono 0. `fan_fault`: guasto silent rilevato in 10 s, nessun falso positivo, $T_{in,2}$ ≤ 26.5 °C, rilascio 15 s dopo la riparazione. |
+| 1.7 | 2026-12-15 | `SafetyFirstFallback` e decorator `SafeStrategy` (sempre applicato da `build_strategy`): emergenza sugli allarmi critici con uscita dopo 3 cicli calmi; CRAC e ventole al 100 %, serrande solo con aria esterna favorevole, hum/dehum al 100 % su `RH_CRITICAL`; **throttling scelto simulando i livelli candidati col modello fisico condiviso** (superamento minimo sui 30 s futuri). Sezione `fallback` in `controller.yaml`; scenario `stress_test`; `duration_s` negli scenari; test di accettazione `tests/integration/test_iteration1.py` e orchestratore `tools/run_acceptance.ps1`; riga Grafana "Fallback Safety-First"; Spec §5.1 aggiornata. **Difetti trovati e corretti:** (1) criterio di throttling che includeva lo stato attuale e non agiva con un rack già sopra soglia; (2) script PowerShell: progress di docker su stderr trattato come errore e BOM UTF-8 sulle query in pipe. **Verifica:** 236/236 test unitari; **accettazione superata** (`acc-3`): baseline 24.2 °C e 0 job scartati; fan_fault rilevato in +25 s e 0 job scartati; stress_test con emergenza 1300–2400 s e rientro, $T_{in}$ max 33.5 °C, 1473 job scartati (limite noto, da migliorare con il Planner). **Iterazione 1 completata → tag `v0.1.0`.** |

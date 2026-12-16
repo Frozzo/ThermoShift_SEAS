@@ -353,6 +353,52 @@
           { "matcher": { "id": "byName", "options": "tipo" }, "properties": [ { "id": "custom.width", "value": 200 } ] }
         ]
       }
+    },
+    {
+      "type": "row",
+      "id": 400,
+      "title": "Fallback Safety-First (Spec §5.1)",
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 42 },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 41,
+      "title": "Modalità di emergenza",
+      "description": "1 = fallback Safety-First attivo (CRAC e ventole al 100 %, eventuale throttling). Esce dopo 3 decisioni consecutive senza allarmi critici.",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 43 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"adaptation\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"plan\" and r.run_id == \"${run_id}\" and r._field == \"emergency\")\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"emergenza\"}))\n  |> group(columns: [\"_field\"])"
+        }
+      ],
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single", "sort": "none" } },
+      "fieldConfig": {
+        "defaults": { "unit": "none", "min": 0, "max": 1, "decimals": 0, "custom": { "lineWidth": 2, "lineInterpolation": "stepAfter", "fillOpacity": 40, "showPoints": "never", "spanNulls": true }, "color": { "mode": "fixed", "fixedColor": "red" } },
+        "overrides": []
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 42,
+      "title": "Frequenza CPU comandata (throttling preventivo)",
+      "description": "f_cpu per rack. Valori < 1 = throttling scelto dal fallback simulando i livelli candidati col modello fisico condiviso.",
+      "datasource": { "type": "influxdb", "uid": "influxdb-thermoshift" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 43 },
+      "targets": [
+        {
+          "refId": "A",
+          "query": "from(bucket: \"adaptation\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"plan\" and r.run_id == \"${run_id}\")\n  |> filter(fn: (r) => r._field == \"f_cpu_1\" or r._field == \"f_cpu_2\" or r._field == \"f_cpu_3\")\n  |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: if r._field == \"f_cpu_1\" then \"rack 1\" else if r._field == \"f_cpu_2\" then \"rack 2\" else \"rack 3\"}))\n  |> group(columns: [\"_field\"])"
+        }
+      ],
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "min"] }, "tooltip": { "mode": "multi", "sort": "none" } },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1, "decimals": 2, "custom": { "lineWidth": 2, "lineInterpolation": "stepAfter", "fillOpacity": 0, "showPoints": "never", "spanNulls": true }, "color": { "mode": "palette-classic" } },
+        "overrides": []
+      }
     }
   ]
 }

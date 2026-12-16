@@ -1,0 +1,49 @@
+# Scenario di stress per il fallback Safety-First (step 1.7, Spec §5.1)
+#
+# Combina tre perturbazioni per portare il sistema in emergenza e verificarne l'uscita:
+#   t =  600 s  guasto SILENT della ventola del rack 2 (rilevato dalla diagnostica, step 1.6)
+#   t =  900 s  ondata di calore: T_ext +16 °C in rampa su 10 min (free cooling inutilizzabile)
+#   t = 1200 s  picco di traffico: lambda_in da ~70 a ~110 job/s
+#   t = 2400 s  il traffico rientra a ~70 job/s
+# Con i rack sani saturi (0.9 × 70 = 63 job/s) l'eccedenza (~47 job/s) finisce sul rack 2,
+# che ha la ventola guasta: T_in,2 sale → allarmi critici → emergenza (CRAC 100 %, ventole 100 %,
+# throttling del rack 2). Dopo il rientro del traffico l'emergenza deve terminare.
+
+name: stress_test
+description: >
+  Guasto silent rack 2 (600 s) + ondata di calore (900 s) + picco di traffico 1200-2400 s.
+  Deve attivare il fallback Safety-First e poi rientrare in modalità normale.
+seed: 7
+start_hour: 11.0
+duration_s: 3300          # durata usata dal test di accettazione (step 1.7)
+
+weather:
+  t_ext:
+    mean: 18.0
+    amplitude: 3.0
+    peak_hour: 15.0
+    drift_std: 0.4
+    noise_std: 0.1
+    steps:
+      - {at_s: 900, delta: 16.0, ramp_s: 600}
+  rh_ext:
+    mean: 50.0
+    amplitude: 8.0
+    peak_hour: 4.0
+    drift_std: 1.5
+    noise_std: 0.3
+
+traffic:
+  lambda_in:
+    mean: 70.0
+    drift_std: 2.0
+    noise_std: 1.0
+    steps:
+      - {at_s: 1200, delta: 40.0, ramp_s: 60}
+      - {at_s: 2400, delta: -40.0, ramp_s: 60}
+
+events:
+  - type: fan_fault
+    at_s: 600
+    rack_id: 2
+    mode: silent

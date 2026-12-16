@@ -137,16 +137,32 @@ class AnalyzeConfig:
 
 
 @dataclass(frozen=True)
+class FallbackConfig:
+    exit_calm_cycles: int
+    hot_margin: float
+    throttle_levels: tuple[float, ...]
+    horizon_steps: int
+
+
+@dataclass(frozen=True)
 class ControllerConfig:
     timing: ControlTiming
     safety: SafetyLimits
     reactive: ReactiveConfig
     analyze: AnalyzeConfig
+    fallback: FallbackConfig
 
     @classmethod
     def from_dict(cls, cfg: Mapping[str, Any]) -> ControllerConfig:
         try:
             c, s, r, a = cfg["control"], cfg["safety"], cfg["reactive"], cfg["analyze"]
+            fb = cfg["fallback"]
+            fallback = FallbackConfig(
+                exit_calm_cycles=int(fb["exit_calm_cycles"]),
+                hot_margin=float(fb["hot_margin"]),
+                throttle_levels=tuple(float(x) for x in fb["throttle_levels"]),
+                horizon_steps=int(fb["horizon_steps"]),
+            )
             fan = a["fan"]
             analyze = AnalyzeConfig(
                 trend_window_s=float(a["trend_window_s"]),
@@ -185,7 +201,7 @@ class ControllerConfig:
             )
         except (KeyError, TypeError) as exc:
             raise ValueError(f"invalid controller configuration: {exc!r}") from exc
-        config = cls(timing=timing, safety=safety, reactive=reactive, analyze=analyze)
+        config = cls(timing=timing, safety=safety, reactive=reactive, analyze=analyze, fallback=fallback)
         config._validate()
         return config
 
@@ -207,6 +223,12 @@ class ControllerConfig:
             raise ValueError("reactive.fan_boost_on_suspect must be in [0, 1]")
         if not 0 < self.reactive.max_healthy_utilization <= 1:
             raise ValueError("reactive.routing.max_healthy_utilization must be in (0, 1]")
+        fb = self.fallback
+        levels = list(fb.throttle_levels)
+        if not levels or levels != sorted(levels, reverse=True) or levels[0] != 1.0 or levels[-1] <= 0:
+            raise ValueError("fallback.throttle_levels must be decreasing, start at 1.0 and stay > 0")
+        if fb.exit_calm_cycles < 1 or fb.horizon_steps < 1 or fb.hot_margin < 0:
+            raise ValueError("fallback: exit_calm_cycles >= 1, horizon_steps >= 1, hot_margin >= 0 required")
         if min(t.period_s, t.poll_interval_s, t.stale_after_s, t.history_window_s) <= 0 or t.resync_every < 1:
             raise ValueError("control timings must be > 0")
         if not self.safety.rh_critical_low < h.hum_on_below < h.hum_off_above <= h.dehum_off_below \

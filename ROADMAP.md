@@ -22,7 +22,7 @@ Roadmap incrementale per realizzare ThermoShift DC come descritto in
 
 | Iterazione | Tema | Risultato verificabile | Tag |
 | :--- | :--- | :--- | :--- |
-| **1 — Fondamenta e loop chiuso sicuro** | Infrastruttura Docker, modello fisico condiviso, simulatore con Slave, Knowledge, Master con baseline reattiva, Analyze di base, fallback di emergenza | Il DC simulato resta sotto i 35 °C e nella fascia 20–80 % RH in scenario nominale e con guasto ventola, tutto visibile in Grafana | `v0.1.0` |
+| **1 — Fondamenta e loop chiuso sicuro** ✅ COMPLETATA | Infrastruttura Docker, modello fisico condiviso, simulatore con Slave, Knowledge, Master con baseline reattiva, Analyze di base, fallback di emergenza | Il DC simulato resta sotto i 35 °C e nella fascia 20–80 % RH in scenario nominale e con guasto ventola, tutto visibile in Grafana | `v0.1.0` ✅ |
 | **2 — Planner predittivo e utility** | Spazio delle azioni, modello *what-if* vettoriale, filtro Hard Goals, Utility Function, Analyze completo (umidità, free cooling), Load Balancer con migrazioni | Il Planner sceglie il piano a utilità massima, usa il free cooling quando conviene e gestisce picchi e criticità igrometriche | `v0.2.0` |
 | **3 — Robustezza, monitoraggio adattivo e benchmarking** | Campionamento adattivo, scenari riproducibili, KPI della Sezione 7, confronto baseline vs Planner, tuning, hardening | Report comparativo con KPI su tutti gli scenari; sistema pronto per la consegna | `v1.0.0` |
 
@@ -251,7 +251,7 @@ ThermoShift_SEAS/
 - **Commit:** `feat(analyze): thermal trend regression, disaster horizon and fan coherence diagnostics`
 
 ### Step 1.7 — Fallback *Safety-First* e test di accettazione dell'iterazione 1
-- [ ] **Cosa implementa**
+- [x] **Cosa implementa** (✅ accettazione superata il 2026-12-15, run `acc-3`; orchestratore `tools/run_acceptance.ps1`; il throttling è scelto simulando i livelli candidati col modello fisico condiviso. Limite noto: in `stress_test` 1473 job scartati durante l'emergenza, termine di confronto per l'Iterazione 2)
   - `plan/fallback.py`: `SafetyFirstFallback` (Spec §5.1), che porta compressore e ventilatori al 100 %, chiude le serrande se le condizioni esterne sono sfavorevoli, attiva umidificatore o deumidificatore al 100 % vicino ai limiti critici e applica il *CPU throttling* sui rack più caldi.
   - Realizzato come *decorator* di `ControlStrategy` (`SafeStrategy(inner)`): se arriva un `Alert` critico, scavalca la strategia interna. Nell'iterazione 2 scatterà anche quando $\mathcal{A}_{safe} = \emptyset$.
   - Uscita dall'emergenza con isteresi: si richiedono M cicli consecutivi senza alert critici, per evitare il *chattering*. Ogni attivazione è loggata nel bucket `adaptation` con il campo `emergency=true`.
@@ -259,7 +259,7 @@ ThermoShift_SEAS/
 - **Spiegazione:** gli Hard Goals sono inviolabili. Questo componente garantisce un comportamento sicuro anche quando la strategia "intelligente" non trova soluzioni o sbaglia.
 - **Come testare — accettazione Iterazione 1**
   ```powershell
-  docker compose --profile test run --rm tests pytest tests/integration/test_iteration1.py -v
+  powershell -ExecutionPolicy Bypass -File tools\run_acceptance.ps1   # esegue i 3 scenari e poi pytest tests/integration
   ```
   - ✅ Scenario `baseline`: 0 campioni con $T_{in,i} \ge 35$ °C, 0 campioni con RH fuori da 20–80 %.
   - ✅ Scenario `fan_fault`: guasto rilevato, nessuna violazione termica, rack guasto escluso dal routing nei limiti della capacità residua, 0 job scartati.

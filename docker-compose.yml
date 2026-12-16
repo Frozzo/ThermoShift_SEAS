@@ -171,6 +171,11 @@ services:
       # i sorgenti montati hanno precedenza sul pacchetto installato nell'immagine
       PYTHONPATH: /workspace/shared/thermoshift_core/src:/workspace/sim-datacenter/src:/workspace/sim-uncertainty/src:/workspace/master-ap/src
       THERMOSHIFT_PHYSICS_CONFIG: /workspace/config/physics.yaml
+      # test di accettazione (tests/integration): leggono i run da InfluxDB
+      ACCEPTANCE_RUN_PREFIX: ${ACCEPTANCE_RUN_PREFIX:-}
+      INFLUX_URL: http://influxdb:8086
+      INFLUX_TOKEN: ${INFLUXDB_TOKEN:-thermoshift-dev-token}
+      INFLUX_ORG: ${INFLUXDB_ORG:-thermoshift}
 
 volumes:
   influxdb-data:

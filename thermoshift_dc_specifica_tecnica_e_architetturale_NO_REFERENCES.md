@@ -288,6 +288,24 @@ A ogni ciclo di controllo, il *Planner*:
 * attiva umidificatore o deumidificatore al $100\%$ se $RH_{in}$ è prossima ai limiti critici;
 * applica *CPU frequency scaling* preventivo sui rack più caldi selezionando l'azione che minimizza il superamento delle soglie.
 
+**Implementazione** (`master-ap/plan/fallback.py`, parametri in `config/controller.yaml`, sezione `fallback`):
+
+* **Attivazione indipendente dalla strategia.** Il fallback è un *decorator* (`SafeStrategy`) che avvolge qualsiasi strategia: la baseline reattiva oggi, il *Planner* a utility nell'Iterazione 2. Entra in emergenza appena *Analyze* segnala un **allarme critico**:
+  * $T_{in,i} \ge 33$ °C;
+  * *disaster horizon* inferiore a 180 s;
+  * $RH_{in}$ entro 3 punti dai limiti critici.
+
+  Nell'Iterazione 2 si aggiunge il caso $\mathcal{A}_{safe} = \emptyset$.
+* **Uscita con isteresi.** L'emergenza termina solo dopo **3 decisioni consecutive senza allarmi critici**; un nuovo allarme durante l'attesa azzera il conteggio. Si evita così di entrare e uscire di continuo dalla modalità di emergenza.
+* **Serrande.** Restano aperte al 100 % solo se l'aria esterna è favorevole: $\min_i T_{in,i} - T_{ext} \ge 3$ °C, $RH_{ext}$ in 30–65 % e nessun peggioramento di $RH_{in}$ rispetto alla banda morta. Altrimenti sono chiuse.
+* **Routing.** Restano i pesi della strategia interna, che già esclude i rack guasti nei limiti della capacità (Sezione 4.1) e scarica i rack caldi in base al margine termico.
+* **Scelta del *throttling* tramite modello.** Un rack è "caldo" se ha un allarme o se $T_{in,i} \ge 33 - 1$ °C. Per ogni rack caldo:
+  1. si valutano i livelli candidati $f_{cpu} \in \{1.0, 0.8, 0.6, 0.4, 0.2\}$, **simulando 30 s (6 passi) con il modello fisico condiviso** della Sezione 1.2. La simulazione è vettoriale su tutti i candidati e parte dallo stato osservato, con le ventole sospette considerate ferme;
+  2. per ogni candidato si calcola il **superamento previsto** $\sum_{k=1}^{6} \max(0,\ \hat{T}_{in,i}(k) - 33)$;
+  3. si sceglie il **livello più alto con superamento nullo**; se nessuno ne è privo, quello con superamento minimo (a parità, il più alto).
+
+  Ridurre la frequenza riduce il calore solo quando il rack è saturo: nel modello a code, il calore è proporzionale al lavoro svolto $S_i/\mu_i$. Il modello evita quindi rallentamenti inutili. Se il raffreddamento di emergenza basta a riportare $T_{in,i}$ sotto 33 °C, il livello scelto resta $1.0$.
+
 ### 5.2 Equazione della Utility Function
 
 Per tutti i piani ammissibili $a \in \mathcal{A}_{safe}$, il *Planner* normalizza i parametri nell'intervallo $[0, 1]$ e calcola il punteggio scalare di utilità globale $U(a)$:

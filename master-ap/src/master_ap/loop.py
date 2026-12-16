@@ -98,7 +98,8 @@ class MapeLoop:
         sent = self.dispatcher.dispatch(decision.control, snap.sim_time, force=force)
         record = self._adaptation_record(snap, decision, decision_ms, len(sent))
         record.update(analysis_ms=round(analysis_ms, 3), n_alerts=len(analysis.alerts),
-                      suspect_fans=len(analysis.suspect_fans))
+                      suspect_fans=len(analysis.suspect_fans),
+                      emergency_activations=getattr(self.strategy, "activations", 0))
         self.publish(topics.ADAPTATION_PLAN, encode(record))
 
         log.info("cycle %d t=%.0fs [%s%s] %s", self.cycle, snap.sim_time, decision.strategy,

@@ -19,6 +19,7 @@ description: >
   (T_ext 11-21 °C, massimo alle 15; RH_ext 43-67 %, massimo all'alba). Nessun guasto.
 seed: 42
 start_hour: 8.0          # il run inizia alle 8 del mattino (ora simulata)
+duration_s: 1800         # durata usata dal test di accettazione (step 1.7)
 
 weather:
   t_ext:

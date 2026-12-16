@@ -38,6 +38,16 @@ docker compose --profile test run --rm tests            # esegue tutti i test (p
 docker compose --profile test build tests               # solo se cambiano le dipendenze
 ```
 
+## Test di accettazione (Iterazione 1)
+
+Esegue in sequenza gli scenari `baseline`, `fan_fault` e `stress_test` (accelerati 20×, circa 8 minuti in tutto) e poi verifica i criteri di accettazione sui dati in InfluxDB:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\run_acceptance.ps1
+```
+
+Alla fine i servizi tornano alla configurazione di default. I run restano in InfluxDB con `run_id` `acc-<data-ora>-<scenario>` e si possono rivedere in Grafana dal menu **Run**.
+
 ## Servizi
 
 | Servizio | Porta host | Stato |

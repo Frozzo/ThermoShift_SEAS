@@ -21,7 +21,7 @@ def fan_fault_cfg(scenarios_dir) -> dict:
 
 
 # --- shipped scenarios ------------------------------------------------------
-@pytest.mark.parametrize("name", ["baseline", "fan_fault"])
+@pytest.mark.parametrize("name", ["baseline", "fan_fault", "stress_test"])
 def test_shipped_scenarios_load(scenarios_dir, name):
     s = load_scenario(name, scenarios_dir)
     assert s.name == name
